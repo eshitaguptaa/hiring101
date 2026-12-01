@@ -78,15 +78,22 @@ export function extractMinExperience(text: string): number | null {
   const ic = t.match(/career level\s*[-:]?\s*ic\s*(\d)/); // Oracle: IC1 entry, IC2 ~2 yrs, IC3+ senior
   if (ic) found.push(Math.max(0, (parseInt(ic[1], 10) - 1) * 2));
   const sentences = t.split(/(?<=[.;\n•])\s*/);
+  let prevMentionsExp = false;
   for (const s of sentences) {
+    const mentionsExp = /experience|exp\b|work(ed|ing)? in/.test(s);
     const strongRange = new RegExp(`${NUM}\\s*(?:-|to)\\s*${NUM}\\s*\\+?\\s*(?:years?|yrs?)\\b(?!\\s*(?:old|ago|of age))`).test(s)
-      || new RegExp(`${NUM}\\s*\\+\\s*(?:years?|yrs?)\\b(?!\\s*(?:old|ago))`).test(s);
-    if (!/experience|exp\b|work(ed|ing)? in/.test(s) && !strongRange) continue;
+      || new RegExp(`${NUM}\\s*\\+\\s*(?:years?|yrs?)\\b(?!\\s*(?:old|ago))`).test(s)
+      // "more than 6 years", "at least 3 years", "minimum 2 years" — a requirement even without the word "experience"
+      || new RegExp(`(?:more than|at least|minimum(?: of)?|min\\.?)\\s*${NUM}\\s*\\+?\\s*(?:years?|yrs?)\\b(?!\\s*(?:old|ago|of age|warranty))`).test(s);
+    // the number may sit on the line after the "experience" heading (tables, bullet lists)
+    const nearExp = mentionsExp || (prevMentionsExp && new RegExp(`^\\s*(?:more than|at least|minimum|min\\.?|over)?\\s*${NUM}\\s*\\+?\\s*(?:years?|yrs?)`).test(s));
+    prevMentionsExp = mentionsExp;
+    if (!nearExp && !strongRange) continue;
     if (/years? (old|ago)|history|founded|since \d{4}|anniversary/.test(s) && !/experience/.test(s)) continue;
     if (/intern(ship)?s? (experience )?(is|are|will be) (a )?plus|preferred qualifications/.test(s)) continue;
     const range = s.match(new RegExp(`${NUM}\\s*(?:-|to)\\s*${NUM}\\s*\\+?\\s*(?:years?|yrs?)`));
     if (range) { found.push(parseFloat(range[1])); continue; }
-    const plus = s.match(new RegExp(`(?:at least|minimum(?: of)?|min\\.?|over)?\\s*${NUM}\\s*\\+?\\s*(?:years?|yrs?)`));
+    const plus = s.match(new RegExp(`(?:more than|at least|minimum(?: of)?|min\\.?|over)?\\s*${NUM}\\s*\\+?\\s*(?:years?|yrs?)`));
     if (plus) found.push(parseFloat(plus[1]));
   }
   const sane = found.filter((n) => n >= 0 && n <= 25);

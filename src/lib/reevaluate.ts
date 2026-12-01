@@ -7,6 +7,9 @@ import { getDb } from "./db";
 import { computePriority, evaluateJob, experienceLabel, maxExperience } from "./rules";
 import { getAlertSettings, getProfile, getSetting, setSetting } from "./settings";
 
+/** Bump when the rules themselves change (e.g. how experience is read), so stored jobs are re-checked once. */
+export const RULES_VERSION = 2;
+
 export function reevaluateOpenJobs(): number {
   const profile = getProfile();
   const alerts = getAlertSettings();
@@ -32,11 +35,13 @@ export function reevaluateOpenJobs(): number {
     }
   })();
   setSetting("rules_applied_at", Date.now());
+  setSetting("rules_version", RULES_VERSION);
   return rows.length;
 }
 
-/** True when your profile or alert settings changed after the rules were last applied to the stored jobs. */
+/** True when your settings changed after the rules were last applied to the stored jobs, or the rules were updated. */
 export function rulesChanged(): boolean {
+  if (getSetting<number>("rules_version", 0) !== RULES_VERSION) return true;
   const row = getDb().prepare("SELECT MAX(updated_at) t FROM settings WHERE key IN ('profile', 'alerts')").get() as { t: number | null };
   return row.t != null && row.t > getSetting<number>("rules_applied_at", 0);
 }

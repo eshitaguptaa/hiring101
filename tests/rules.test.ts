@@ -46,6 +46,11 @@ describe("experience", () => {
     expect(extractMinExperience("Experience: 0-2 years. Freshers can apply.")).toBe(0);
     expect(extractMinExperience("We need 1-3 years of experience with Java")).toBe(1);
     expect(extractMinExperience("Great culture, apply now")).toBeNull();
+    // the number on the line after the heading (tables), and phrasings without the word "experience"
+    expect(extractMinExperience("Requirement Detail\nUnderwriting experience\nMore than 6 years underwriting bond issuers")).toBe(6);
+    expect(extractMinExperience("You have managed a team of at least 5 individuals, over a period of at least 3 years.")).toBe(3);
+    expect(extractMinExperience("Minimum 2 years in a product company.")).toBe(2);
+    expect(extractMinExperience("We were founded more than 20 years ago. Freshers welcome.")).toBeNull();
   });
 });
 
