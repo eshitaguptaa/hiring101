@@ -68,8 +68,11 @@ describe("jobs stored without a description", () => {
     }]]);
     db.prepare("UPDATE jobs SET posted_at = ? WHERE ext_id = ?").run(Date.now() - 2 * 86400_000, SR_ID);
     await runFitQueue();
+    expect(prompt).toBe(""); // not judged while its full posting can still be fetched
+    db.prepare("UPDATE jobs SET detail_at = ? WHERE ext_id = ?").run(-Date.now(), SR_ID); // the details fetch was tried and failed
+    await runFitQueue();
     expect(prompt).toContain("Never return false just because details are missing");
-    expect(prompt).toContain("more than 1 full-time year");
+    expect(prompt).toContain("min_years is more than 1");
     const j = db.prepare("SELECT eligible, fit_score FROM jobs WHERE ext_id = ?").get(SR_ID) as { eligible: string; fit_score: number };
     expect(j.fit_score).toBe(30);
     expect(j.eligible).toBe("unknown"); // not "no"
@@ -79,8 +82,10 @@ describe("jobs stored without a description", () => {
     const { getDb } = await import("../src/lib/db");
     const db = getDb();
     const { backfillDetails } = await import("../src/lib/radar");
+    db.prepare("UPDATE jobs SET detail_at = ? WHERE ext_id = ?").run(-(Date.now() - 13 * 3600_000), SR_ID); // failed 13 hours ago: tried again
     mockFetch([[new RegExp(`/postings/${SR_ID}$`), () => ({ body: detail })]]);
     expect(await backfillDetails(10)).toBe(1);
+    expect(await backfillDetails(10)).toBe(0); // loaded once, not fetched again
     const j = db.prepare("SELECT description, url, apply_url, eligible, rule_pass, fit_score, scored_at, score_attempts, is_newgrad FROM jobs WHERE ext_id = ?").get(SR_ID) as Record<string, unknown>;
     expect(String(j.description)).toContain("Freshers and 2027 graduates are welcome");
     expect(j.apply_url).toBe(detail.applyUrl);
@@ -91,5 +96,20 @@ describe("jobs stored without a description", () => {
     expect(j.scored_at).toBeNull();
     expect(j.score_attempts).toBe(0);
     expect(await backfillDetails(10)).toBe(0); // nothing left to fill
+  });
+});
+
+describe("SmartRecruiters details", () => {
+  it("reads the years Bosch puts on their own under Additional information", async () => {
+    const { ADAPTERS } = await import("../src/lib/adapters");
+    const { extractMinExperience } = await import("../src/lib/rules");
+    mockFetch([[/postings\/9$/, () => ({ body: {
+      jobAd: { sections: { jobDescription: { text: "<p>Embedded C, CAN, LIN</p>" }, qualifications: { text: "<p>BE in E&amp;C or equivalent</p>" }, additionalInformation: { text: "<p>3</p>" } } },
+      experienceLevel: { label: "Associate" }, customField: [{ fieldLabel: "Global Salary Level", valueLabel: "Experienced/ Middle Tariff" }],
+    } })]]);
+    const d = await ADAPTERS.smartrecruiters.fetchDetail!({ id: 1, name: "Bosch", ats: "smartrecruiters", slug: "BoschGroup", config: {} }, { extId: "9", title: "x", locations: [], url: "", postedAt: null });
+    expect(d.description).toContain("Experience required: 3 years.");
+    expect(d.description).toContain("Global Salary Level: Experienced");
+    expect(extractMinExperience(d.description!)).toBe(3);
   });
 });

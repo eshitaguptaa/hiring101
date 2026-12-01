@@ -172,7 +172,9 @@ export function openDbFile(file: string): Database.Database {
 function migrate(db: Database.Database) {
   const want: Record<string, Record<string, string>> = {
     applications: { oa_nudged: "INTEGER NOT NULL DEFAULT 0", ghost_nudged: "INTEGER NOT NULL DEFAULT 0", reminded_on: "TEXT" },
-    jobs: { score_attempts: "INTEGER NOT NULL DEFAULT 0", miss_count: "INTEGER NOT NULL DEFAULT 0", closed_notified_at: "INTEGER", closed_reason: "TEXT", status_at: "INTEGER" },
+    jobs: { score_attempts: "INTEGER NOT NULL DEFAULT 0", miss_count: "INTEGER NOT NULL DEFAULT 0", closed_notified_at: "INTEGER", closed_reason: "TEXT", status_at: "INTEGER",
+      // What Gemini read as the experience requirement (with the exact words it relied on), and when the full posting was loaded.
+      ai_exp_min: "REAL", ai_exp_quote: "TEXT", detail_at: "INTEGER" },
     // Sync bookkeeping (see src/lib/sync.ts): lets the cloud radar and the dashboard on your PC merge their changes.
     companies: { user_at: "INTEGER", tier_user_at: "INTEGER" },
     settings: { updated_at: "INTEGER" },

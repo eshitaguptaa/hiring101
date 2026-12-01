@@ -22,6 +22,7 @@ export type JobRow = {
   rule_pass: number;
   rule_reasons: string[];
   exp_min: number | null;
+  ai_exp_quote?: string | null;
   batch_years: number[];
   eligible: "yes" | "no" | "unknown";
   dealbreakers: Dealbreaker[];
@@ -75,8 +76,10 @@ export type FeedFilters = {
   limit?: number;
   /** "yes": only postings you're eligible for; "notno": hide the ones you're not */
   eligible?: "yes" | "notno";
-  /** only postings asking for at most this many years (or not saying) */
+  /** only postings confirmed to ask for at most this many years (or clearly for freshers) */
   maxExp?: number;
+  /** with maxExp: also keep postings that don't state any experience */
+  expUnknown?: boolean;
   /** "red": dream matches; "good": dream and good matches */
   priority?: "red" | "good";
   newgrad?: boolean;
@@ -91,7 +94,7 @@ export function filtersFromParams(u: URLSearchParams): FeedFilters {
   return {
     view: view === "all" || view === "dismissed" || view === "closed" ? view : "matches",
     q: u.get("q") || undefined, company: u.get("company") || undefined, city: u.get("city") || undefined,
-    minFit: num("minFit"), hours: num("hours"), maxExp: num("maxExp"),
+    minFit: num("minFit"), hours: num("hours"), maxExp: num("maxExp"), expUnknown: u.get("expUnknown") === "1",
     eligible: u.get("eligible") === "yes" ? "yes" : u.get("eligible") === "notno" ? "notno" : undefined,
     priority: u.get("priority") === "red" ? "red" : u.get("priority") === "good" ? "good" : undefined,
     newgrad: u.get("newgrad") === "1", contacts: u.get("contacts") === "1", hideGhost: u.get("hideGhost") === "1",
@@ -128,7 +131,13 @@ export function listFeed(f: FeedFilters = {}): JobRow[] {
   if (f.minFit) { where.push("(j.fit_score IS NULL OR j.fit_score >= ?)"); params.push(f.minFit); }
   if (f.eligible === "yes") where.push("j.eligible = 'yes'");
   if (f.eligible === "notno") where.push("j.eligible != 'no'");
-  if (f.maxExp != null && Number.isFinite(f.maxExp)) { where.push("(j.exp_min IS NULL OR j.exp_min <= ?)"); params.push(f.maxExp); }
+  if (f.maxExp != null && Number.isFinite(f.maxExp)) {
+    // Known experience must be within the limit. Unknown experience only counts when the posting is clearly for freshers
+    // (new-grad drive, or it names your batch), unless you ask to see postings that don't say.
+    where.push(`((j.exp_min IS NOT NULL AND j.exp_min <= ?) OR (j.exp_min IS NULL AND (j.is_newgrad = 1 OR j.eligible = 'yes'${f.expUnknown ? " OR 1 = 1" : ""})))`);
+    where.push("j.dealbreakers NOT LIKE '%\"kind\":\"experience\"%'");
+    params.push(f.maxExp);
+  }
   if (f.priority === "red") where.push("j.priority = 'red'");
   if (f.priority === "good") where.push("j.priority IN ('red', 'yellow')");
   if (f.newgrad) where.push("j.is_newgrad = 1");

@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { duplicatesOf, getJob } from "@/lib/jobs";
+import { loadJobDetailNow } from "@/lib/radar";
+import { experienceEvidence, experienceLabel } from "@/lib/rules";
 import { JobDetailClient } from "@/components/JobDetailClient";
 import { Badges } from "@/components/JobCard";
 import { FitRing, Icon, Monogram } from "@/components/ui";
@@ -15,8 +17,11 @@ const PRI: Record<string, { label: string; cls: string } | undefined> = {
 };
 
 export default async function JobPage({ params }: { params: Promise<{ id: string }> }) {
-  const job = getJob(Number((await params).id));
+  const id = Number((await params).id);
+  let job = getJob(id);
   if (!job) notFound();
+  // Full posting not loaded yet (the job board's list only had a summary): fetch it now, then show the re-checked job.
+  if (await loadJobDetailNow(id)) job = getJob(id)!;
   const dups = duplicatesOf(job.id);
   const { description, ...feedJob } = job;
   const places = [...job.locations, ...dups.flatMap((d) => d.locations)].filter((v, i, a) => a.indexOf(v) === i);
@@ -52,6 +57,15 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
         )}
         <div className="mt-5"><Badges j={feedJob} /></div>
         {job.fit_reason && <p className="mt-3 max-w-[80ch] text-[14px] leading-relaxed text-ink-2">{job.fit_reason}</p>}
+        {job.exp_min != null && (() => {
+          const quote = job.ai_exp_quote || experienceEvidence(description || "", job.exp_min);
+          return (
+            <p className="mt-2 max-w-[80ch] text-[13.5px] leading-relaxed text-muted">
+              <span className="font-semibold text-ink-2">{job.exp_min === 0 ? "Open to freshers" : experienceLabel(job.exp_min)}</span>
+              {quote && <> · the posting says: <q className="italic">{quote}</q></>}
+            </p>
+          );
+        })()}
         {job.rule_reasons.length > 0 && <p className="mt-2 text-[13.5px] text-red-700">Not in your matches because: {job.rule_reasons.join("; ")}</p>}
       </section>
 

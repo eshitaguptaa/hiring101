@@ -27,6 +27,8 @@ export function htmlToText(html: string | null | undefined): string {
     .replace(/<[^>]+>/g, " ");
   s = decodeEntities(s);
   return s
+    .replace(/[\u200b-\u200d\u2060\ufeff]/g, "") // zero-width characters (Microsoft, Workday) break word matching
+    .replace(/\s*·\s*/g, "\n• ")                  // "· item · item" bullets on one line
     .replace(/[ \t\f\v ]+/g, " ")
     .replace(/ *\n */g, "\n")
     .replace(/\n{3,}/g, "\n\n")
@@ -69,4 +71,36 @@ export function timeAgo(ts: number | null | undefined, ref = Date.now()): string
 
 export function truncate(s: string, n: number): string {
   return s.length > n ? s.slice(0, n - 1) + "…" : s;
+}
+
+// Parts of a posting that say nothing about the job's requirements.
+const BOILERPLATE = /equal opportunity|equal employment|accommodation|our inclusive culture|benefits?\/perks|benefits (?:and|&) perks|what we offer|perks|about (?:us|the company|groww|amazon|microsoft)|our (?:vision|values|mission|culture)|diverse experiences|privacy notice|disclaimer|recruitment fraud|work\/life balance|mentorship & career growth|inclusive team culture|why join/i;
+const REQUIREMENT_HEAD = /qualif|requirement|eligib|experience|must|you have|you(?:'ll)? need|who you are|looking for|candidate profile|skills|what you bring|education/i;
+
+/**
+ * A version of the posting that fits in `max` characters with the requirements kept whole:
+ * qualification / eligibility sections first, then the role, and company boilerplate (EEO, perks, "about us") dropped.
+ */
+export function requirementsFirst(desc: string, max = 6000): string {
+  const text = (desc || "").trim();
+  if (text.length <= max) return text;
+  // Split into sections at short heading-like lines.
+  const sections: { head: string; body: string[] }[] = [{ head: "", body: [] }];
+  for (const line of text.split("\n")) {
+    const l = line.trim();
+    const heading = l.length > 0 && l.length <= 70 && !/[.!?]$/.test(l) && !/^[•\-*\d]/.test(l) && /^[A-Z#]/.test(l);
+    if (heading) sections.push({ head: l, body: [] });
+    else sections[sections.length - 1].body.push(line);
+  }
+  const block = (s: { head: string; body: string[] }) => [s.head, ...s.body].filter((x) => x !== "").join("\n").trim();
+  const req = sections.filter((s) => REQUIREMENT_HEAD.test(s.head) && !BOILERPLATE.test(s.head));
+  const rest = sections.filter((s) => !req.includes(s) && !BOILERPLATE.test(s.head));
+  let out = "";
+  for (const s of [...req, ...rest]) {
+    const b = block(s);
+    if (!b) continue;
+    if (out.length + b.length + 2 > max) { out += "\n\n" + b.slice(0, Math.max(0, max - out.length - 2)); break; }
+    out += (out ? "\n\n" : "") + b;
+  }
+  return out.trim();
 }

@@ -1,5 +1,6 @@
 import { getDb } from "./db";
 import { getSetting, setSetting } from "./settings";
+import { requirementsFirst } from "./text";
 
 /**
  * Gemini usage is split exactly as agreed:
@@ -138,6 +139,7 @@ export type FitOutput = {
   fit: number;
   fresher_ok: boolean;
   min_years: number | null;
+  experience_quote: string | null;
   batch_years: number[];
   must_have_skills: string[];
   nice_to_have_skills: string[];
@@ -149,31 +151,38 @@ export type FitLimits = { batchYear: number; maxYears: number };
 
 export function buildFitPrompt(profileSummary: string, jobs: FitInput[], lim: FitLimits = { batchYear: 2027, maxYears: 1 }): string {
   const blocks = jobs
-    .map((j) => `### JOB ${j.id}\nCompany: ${j.company}\nTitle: ${j.title}\nLocation: ${j.locations.join("; ")}\n${j.description.slice(0, 3500)}`)
+    .map((j) => `### JOB ${j.id}\nCompany: ${j.company}\nTitle: ${j.title}\nLocation: ${j.locations.join("; ")}\n${requirementsFirst(j.description, 6000) || "(no description available)"}`)
     .join("\n\n");
   return `You screen job postings for an Indian B.Tech CSE fresher applying off-campus.
 
 CANDIDATE:
 ${profileSummary}
 
-For EACH job below return one object. Be strict and literal: only use what the posting says.
-- fit: 0-100, how well the candidate fits (skills overlap, seniority, eligibility). A role needing more than ${lim.maxYears} full-time ${lim.maxYears === 1 ? "year" : "years"} must score below 40. If the posting is short or vague, score on what it does say.
-- fresher_ok: false ONLY if the posting asks for more than ${lim.maxYears} full-time ${lim.maxYears === 1 ? "year" : "years"} of experience, is clearly a senior/lead role, or explicitly excludes freshers or ${lim.batchYear} graduates. If it simply doesn't mention experience or eligibility, return true. Never return false just because details are missing.
-- min_years: minimum full-time years required (number) or null if not stated.
+Read each posting completely and literally. Requirements are usually under headings like "Basic/Minimum qualifications", "Requirements", "Eligibility", "Who you are", "What we're looking for" or "Preferred candidate profile".
+For EACH job return one object:
+- min_years: the minimum full-time years of experience the candidate MUST have, as a number, or null if the posting states none.
+  * Count only required qualifications. Ignore anything under "Preferred / Nice to have / Good to have / Bonus" (when the posting also has a separate required list) and lines that say "preferred" or "a plus".
+  * If several required lines state years, the candidate needs all of them: use the highest.
+  * Alternatives ("2 years OR a bachelor's degree and 1 year", "Bachelor's degree, or 3+ years of experience") need only the easiest route for someone who will have a B.Tech: use that.
+  * A range counts from its lower end ("3-5 years" is 3). Months count as fractions ("6 months" is 0.5). "Freshers", "0-2 years" or "no experience required" is 0.
+  * Internships don't count as full-time years.
+- experience_quote: the exact words from the posting that min_years is based on (max 25 words, copied verbatim), or null.
+- fresher_ok: false ONLY if min_years is more than ${lim.maxYears}, the role is clearly senior/lead/manager, or the posting explicitly excludes freshers or ${lim.batchYear} graduates. If it doesn't mention experience or eligibility, return true. Never return false just because details are missing.
+- fit: 0-100, how well the candidate fits (skills overlap, seniority, eligibility). If min_years is more than ${lim.maxYears}, fit must be below 40. If there is no description, score on the title and say so.
 - batch_years: graduation years explicitly accepted, [] if not stated.
 - must_have_skills: up to 10 concrete required skills/tools as short keywords (e.g. "Java", "REST APIs", "SQL", "Kubernetes").
 - nice_to_have_skills: up to 8 preferred skills.
 - team: team/product name if stated, else null.
-- reason: max 18 words, why this score.
+- reason: max 18 words, why this score. Mention the experience requirement if there is one.
 
-Return ONLY a JSON array: [{"id":number,"fit":number,"fresher_ok":boolean,"min_years":number|null,"batch_years":number[],"must_have_skills":string[],"nice_to_have_skills":string[],"team":string|null,"reason":string}]
+Return ONLY a JSON array: [{"id":number,"min_years":number|null,"experience_quote":string|null,"fresher_ok":boolean,"fit":number,"batch_years":number[],"must_have_skills":string[],"nice_to_have_skills":string[],"team":string|null,"reason":string}]
 
 ${blocks}`;
 }
 
 export async function scoreFitBatch(profileSummary: string, jobs: FitInput[], lim?: FitLimits): Promise<FitOutput[]> {
   if (!jobs.length) return [];
-  const out = await generateJson<FitOutput[] | { jobs: FitOutput[] }>("fit", buildFitPrompt(profileSummary, jobs, lim), { maxOutputTokens: 600 * jobs.length + 500 });
+  const out = await generateJson<FitOutput[] | { jobs: FitOutput[] }>("fit", buildFitPrompt(profileSummary, jobs, lim), { maxOutputTokens: 700 * jobs.length + 500 });
   const arr = Array.isArray(out) ? out : out.jobs || [];
   return arr
     .filter((o) => o && typeof o.id === "number")
@@ -181,7 +190,8 @@ export async function scoreFitBatch(profileSummary: string, jobs: FitInput[], li
       id: o.id,
       fit: Math.max(0, Math.min(100, Math.round(Number(o.fit) || 0))),
       fresher_ok: !!o.fresher_ok,
-      min_years: o.min_years == null ? null : Number(o.min_years),
+      min_years: o.min_years == null || !Number.isFinite(Number(o.min_years)) ? null : Number(o.min_years),
+      experience_quote: o.experience_quote ? String(o.experience_quote).slice(0, 300) : null,
       batch_years: Array.isArray(o.batch_years) ? o.batch_years.map(Number).filter(Boolean) : [],
       must_have_skills: (o.must_have_skills || []).map(String).slice(0, 10),
       nice_to_have_skills: (o.nice_to_have_skills || []).map(String).slice(0, 8),
@@ -211,7 +221,7 @@ RESUME:
 ${resumeText.slice(0, 6000)}
 
 JOB DESCRIPTION:
-${jdText.slice(0, 5000)}`;
+${requirementsFirst(jdText, 6000)}`;
   const out = await generateJson<{ suggestions: AtsSuggestion[] }>("ats", prompt, { maxOutputTokens: 2500, temperature: 0.3 });
   return (out.suggestions || []).filter((s) => s && s.keyword).map((s) => ({
     keyword: String(s.keyword),

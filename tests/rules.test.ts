@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  computePriority, evaluateJob, extractBatchYears, extractDealbreakers, extractMinExperience, isGhostPosting,
+  branchOnly, computePriority, evaluateJob, extractBatchYears, extractDealbreakers, extractMinExperience, isGhostPosting,
   isIndiaLocation, isNewGradPosting, titleCheck,
 } from "../src/lib/rules";
 import { DEFAULT_PROFILE } from "../src/lib/settings";
@@ -42,7 +42,7 @@ describe("titles", () => {
 describe("experience", () => {
   it("finds minimum years", () => {
     expect(extractMinExperience("- 3+ years of non-internship professional software development experience")).toBe(3);
-    expect(extractMinExperience("Bachelor's Degree AND 4+ years technical engineering experience. Preferred: 3+ years technical engineering experience")).toBe(3);
+    expect(extractMinExperience("Bachelor's Degree AND 4+ years technical engineering experience. Preferred: 3+ years technical engineering experience")).toBe(4); // preferred years don't count
     expect(extractMinExperience("Experience: 0-2 years. Freshers can apply.")).toBe(0);
     expect(extractMinExperience("We need 1-3 years of experience with Java")).toBe(1);
     expect(extractMinExperience("Great culture, apply now")).toBeNull();
@@ -182,5 +182,49 @@ describe("experience limit from Settings", () => {
     delete old.maxExperienceYears;
     expect(evaluateJob(job(2), old as typeof P).eligible).toBe("no");
     expect(evaluateJob(job(1), old as typeof P).eligible).toBe("yes");
+  });
+});
+
+describe("extractMinExperience: more phrasings", () => {
+  it("reads spelled-out numbers, decimals and months", () => {
+    expect(extractMinExperience("Two years of experience in backend development")).toBe(2);
+    expect(extractMinExperience("Proven track record of two or more years building services")).toBe(2);
+    expect(extractMinExperience("You have 2 years of hands-on work with React")).toBe(2);
+    expect(extractMinExperience("1.5 to 3 years of experience")).toBe(1.5);
+    expect(extractMinExperience("Experience required: 24 months")).toBe(2);
+    expect(extractMinExperience("Three to five years of experience")).toBe(3);
+  });
+});
+
+describe("requirements read like a person would", () => {
+  it("ignores preferred years and takes the highest required", () => {
+    const amazon = "Basic qualifications:\n- 2+ years of data scientist experience\n- 3+ years of SQL experience\n\nPreferred qualifications:\n- 5+ years of people management experience";
+    expect(extractMinExperience(amazon)).toBe(3);
+    expect(extractMinExperience("Basic qualifications:\n- Bachelor's degree\n\nPreferred qualifications:\n- 3+ years of project management experience")).toBeNull();
+    expect(extractMinExperience("Basic qualifications:\n- 6+ months of customer service experience")).toBe(0.5);
+  });
+  it("takes the easiest alternative", () => {
+    const ms = "Required/Minimum Qualifications\n· Min. 2 years technical experience in software engineering.\n· OR Bachelor's Degree in Computer Science AND 1+ year(s) technical experience in software engineering";
+    expect(extractMinExperience(ms)).toBe(1);
+    expect(extractMinExperience("- Bachelor's degree, or 3+ years of professional or military experience")).toBeNull();
+    expect(extractMinExperience("- 10+ years of data center operations, or 5+ years of relevant discipline work experience")).toBe(5);
+  });
+  it("treats an Indian 'Preferred candidate profile' as the requirements", () => {
+    expect(extractMinExperience("Preferred candidate profile\n• Graduate in Finance.\n• 2-7 years of experience in mutual fund sales.")).toBe(2);
+    expect(extractMinExperience("Preferred skills and qualifications\n• 2+ years in procurement in a fast-paced environment.")).toBe(2);
+  });
+  it("skips company history and domain preferences", () => {
+    expect(extractMinExperience("Amazon has spent more than 25 years inventing on behalf of customers.\n- 3+ years of program management experience")).toBe(3);
+    expect(extractMinExperience("• Overall experience of 3+ yrs in product management (consumer internet space is preferred).")).toBe(3);
+    expect(extractMinExperience("• Experience: 1 - 2 years as content creator")).toBe(1);
+  });
+  it("flags branch-only postings and real bonds only", () => {
+    expect(branchOnly("Qualifications: B.E/B.Tech in EEE/ECE/E&I with 60% aggregate")).toBe("EEE/ECE/E&I");
+    expect(branchOnly("Bachelor's degree in Electrical Engineering, Mechanical Engineering, or a related field")).toBeNull();
+    expect(branchOnly("B.Tech in CSE/ECE/EEE")).toBeNull();
+    const p = { ...DEFAULT_PROFILE, acceptBond: false };
+    expect(extractDealbreakers("Support development of Master Service Agreements.", p, [], null).some((d) => d.kind === "bond")).toBe(false);
+    expect(extractDealbreakers("Selected candidates must sign a 2 year service bond.", p, [], null).some((d) => d.kind === "bond")).toBe(true);
+    expect(extractDealbreakers("design the required data assets for programs", p, [], null).some((d) => d.kind === "degree")).toBe(false);
   });
 });

@@ -84,7 +84,7 @@ export async function runOnce() {
   await step("liveness", async () => { const { closed } = await livenessSweep({ maxMs: Math.max(5_000, Math.min(60_000, deadline - Date.now())) }); if (closed.length) { await announceClosed(closed); stats.closed += closed.length; } });
   await step("alert-sweeper", alertSweeper);
   // Fit scores: a few batches per run (each batch is one Gemini call for up to 8 jobs).
-  if (Date.now() < deadline) await step("details", async () => { const n = await backfillDetails(15); if (n) summary(`filled in ${n} missing job descriptions`); });
+  if (Date.now() < deadline) await step("details", async () => { const n = await backfillDetails(80); if (n) summary(`filled in ${n} missing job descriptions`); });
   for (let i = 0; i < 4 && Date.now() < deadline; i++) await step("fit", runFitQueue);
   await step("reminders", runReminders);
   for (let i = 0; i < 3 && Date.now() < deadline; i++) await step("discovery", runDiscoveryTick);

@@ -131,13 +131,27 @@ const smartrecruiters: Adapter = {
     return { jobs: out, complete: out.length >= total };
   },
   async fetchDetail(c, job) {
-    type D = { jobAd?: { sections?: Record<string, { title?: string; text?: string }> }; applyUrl?: string; postingUrl?: string; experienceLevel?: { label?: string } };
+    type D = { jobAd?: { sections?: Record<string, { title?: string; text?: string }> }; applyUrl?: string; postingUrl?: string;
+      experienceLevel?: { label?: string }; customField?: { fieldLabel?: string; valueLabel?: string }[] };
     const d = await httpJson<D>(`https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(c.slug)}/postings/${job.extId}`);
     const s = d.jobAd?.sections || {};
+    const section = (k: string, head: string) => {
+      const t = htmlToText(s[k]?.text);
+      if (!t) return "";
+      // Bosch & others put just the years of experience here ("3", "2-4")
+      if (/^\d{1,2}(?:\s*[-–to]+\s*\d{1,2})?\s*\+?\s*(?:years?|yrs?)?\.?$/i.test(t)) return `Experience required: ${t.replace(/\s*(?:years?|yrs?)\.?$/i, "")} years.`;
+      return `${head}\n${t}`;
+    };
+    const fields = (d.customField || [])
+      .filter((f) => f.fieldLabel && f.valueLabel && /salary level|experience|seniority|career level|position type/i.test(f.fieldLabel))
+      .map((f) => `${f.fieldLabel}: ${f.valueLabel}`);
     return {
       description: [
-        ...["jobDescription", "qualifications", "additionalInformation"].map((k) => htmlToText(s[k]?.text)),
+        section("jobDescription", "Job description"),
+        section("qualifications", "Qualifications"),
+        section("additionalInformation", "Additional information"),
         d.experienceLevel?.label ? `Experience level: ${d.experienceLevel.label}` : "",
+        ...fields,
       ].filter(Boolean).join("\n\n"),
       url: d.postingUrl || job.url,
       applyUrl: d.applyUrl || job.applyUrl,
@@ -367,6 +381,9 @@ const microsoft: Adapter = {
 export const ADAPTERS: Record<string, Adapter> = {
   greenhouse, lever, ashby, smartrecruiters, workday, oraclehcm, amazon, microsoft,
 };
+
+/** Platforms whose list API leaves out (part of) the description, so each posting's details are fetched separately. */
+export const DETAIL_ATS_LIST = Object.entries(ADAPTERS).filter(([, a]) => !!a.fetchDetail).map(([k]) => k);
 
 export function getAdapter(ats: string): Adapter {
   const a = ADAPTERS[ats];

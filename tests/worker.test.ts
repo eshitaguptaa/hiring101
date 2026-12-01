@@ -99,6 +99,9 @@ describe("Gemini fit scoring", () => {
     db.prepare("UPDATE jobs SET scored_at = ?, score_attempts = 0").run(Date.now()); // only score the two we set up
     const ids = (db.prepare("SELECT id FROM jobs WHERE ext_id IN ('2','3') ORDER BY ext_id").all() as { id: number }[]).map((r) => r.id);
     db.prepare(`UPDATE jobs SET scored_at = NULL, alert_msg_id = 55 WHERE id IN (${ids.join(",")})`).run();
+    // a requirement the text rules can't read ("three full years"), which Gemini quotes from the posting
+    db.prepare("UPDATE jobs SET description = ? WHERE id = ?").run("Work on our payments platform in Python. ".repeat(6)
+      + "We need someone who has run Python services in production for three full years. You will own reconciliation jobs, on-call and the ledger APIs used by every team.", ids[1]);
     let prompt = "";
     const calls: Call[] = mockFetch([
       [/generateContent/, (_u, init) => {
@@ -107,7 +110,7 @@ describe("Gemini fit scoring", () => {
         expect(b.generationConfig.responseMimeType).toBe("application/json");
         const ans = [
           { id: ids[0], fit: 84, fresher_ok: true, min_years: 0, batch_years: [2027], must_have_skills: ["Java", "SQL"], nice_to_have_skills: ["Kafka"], team: "Payments", reason: "2027 batch, Java." },
-          { id: ids[1], fit: 35, fresher_ok: false, min_years: 3, batch_years: [], must_have_skills: ["Python"], nice_to_have_skills: [], team: null, reason: "Needs 3 years." },
+          { id: ids[1], fit: 35, fresher_ok: false, min_years: 3, experience_quote: "has run Python services in production for three full years", batch_years: [], must_have_skills: ["Python"], nice_to_have_skills: [], team: null, reason: "Needs 3 years." },
         ];
         return { body: { candidates: [{ content: { parts: [{ text: "```json\n" + JSON.stringify(ans) + "\n```" }] } }] } };
       }],

@@ -72,7 +72,7 @@ describe("settings re-evaluation", () => {
     const { POST: settings } = await import("../src/app/api/settings/route");
     const { getDb } = await import("../src/lib/db");
     const db = getDb();
-    db.prepare(`UPDATE jobs SET dealbreakers = '[{"kind":"experience","label":"Needs 3+ yrs","blocking":true}]', eligible='no' WHERE ext_id = '2'`).run();
+    db.prepare(`UPDATE jobs SET ai_exp_min = 3, dealbreakers = '[{"kind":"experience","label":"Needs 3+ yrs","blocking":true}]', eligible='no' WHERE ext_id = '2'`).run();
     await settings(json("/api/settings", "POST", { profile: { cgpa: 7.0, cities: [] } }));
     const j1 = db.prepare("SELECT eligible, rule_pass FROM jobs WHERE ext_id='1'").get();
     expect(j1).toEqual({ eligible: "no", rule_pass: 0 }); // CGPA 7.0 < 7.5

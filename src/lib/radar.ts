@@ -1,5 +1,5 @@
 import { getDb, parseJson } from "./db";
-import { getAdapter } from "./adapters";
+import { DETAIL_ATS_LIST, getAdapter } from "./adapters";
 import type { CompanyRef, RawJob } from "./adapters/types";
 import { HttpError } from "./adapters/types";
 import { computePriority, evaluateJob, quickPrefilter } from "./rules";
@@ -70,16 +70,19 @@ export async function checkCompany(c: CompanyRow, opts: { detailBudget?: number 
       }
 
       let job: RawJob = raw;
+      let detailAt: number | null = null;
       const recentEnough = !raw.postedAt || t0 - raw.postedAt < 7 * 86400_000;
       if (raw.needsDetail && adapter.fetchDetail && detailBudget > 0 && quickPrefilter(raw.title, raw.locations, profile) && (!baselineRun || recentEnough)) {
         detailBudget--;
         try {
           const extra = await adapter.fetchDetail(ref, raw);
           job = { ...raw, ...Object.fromEntries(Object.entries(extra).filter(([, v]) => v != null && !(Array.isArray(v) && v.length === 0) && v !== "")) };
-        } catch { /* keep list data; rules still run on title/location */ }
+          detailAt = t0;
+        } catch { /* keep list data; rules still run on title/location; backfillDetails() tries again */ }
       }
       const id = insertJob(c, job, profile, baselineRun, t0);
       if (id == null) continue;
+      if (detailAt) db.prepare("UPDATE jobs SET detail_at = ? WHERE id = ?").run(detailAt, id);
       newJobs++;
       const row = db.prepare("SELECT rule_pass, duplicate_of FROM jobs WHERE id = ?").get(id) as { rule_pass: number; duplicate_of: number | null };
       if (!baselineRun && row.rule_pass && row.duplicate_of == null && !c.muted) alertable.push(id);
@@ -235,34 +238,63 @@ export async function backfillDetails(limit = 15): Promise<number> {
   const db = getDb();
   const profile = getProfile();
   const alerts = getAlertSettings();
-  const rows = db.prepare(`SELECT j.id, j.ext_id, j.title, j.locations, j.url, j.apply_url, j.posted_at, j.exp_min, c.* , j.id AS job_id
+  const ats = DETAIL_ATS_LIST.map((a) => `'${a}'`).join(",");
+  // Every matched job whose full posting hasn't been loaded yet (missing, or only the list's short summary).
+  const rows = db.prepare(`SELECT j.id, j.ext_id, j.title, j.locations, j.url, j.apply_url, j.posted_at, j.exp_min, j.description AS old_desc, c.* , j.id AS job_id
       FROM jobs j JOIN companies c ON c.id = j.company_id
       WHERE j.rule_pass = 1 AND j.closed_at IS NULL AND j.duplicate_of IS NULL AND j.status != 'dismissed' AND j.is_india = 1
-        AND COALESCE(LENGTH(j.description), 0) < 40 AND COALESCE(j.posted_at, j.detected_at) >= ?
-      ORDER BY c.is_contact DESC, j.detected_at DESC LIMIT ?`).all(Date.now() - 45 * 86400_000, limit) as (CompanyRow & { job_id: number; ext_id: string; title: string; locations: string; url: string; apply_url: string | null; posted_at: number | null })[];
+        AND (j.detail_at IS NULL OR (j.detail_at < 0 AND -j.detail_at < ?)) AND c.ats IN (${ats}) AND COALESCE(j.posted_at, j.detected_at) >= ?
+      ORDER BY (j.detail_at IS NULL) DESC, (COALESCE(LENGTH(j.description), 0) < 300) DESC, c.is_contact DESC, j.detected_at DESC LIMIT ?`).all(Date.now() - 12 * 3600_000, Date.now() - 45 * 86400_000, limit) as DetailRow[];
   let filled = 0;
-  for (const r of rows) {
+  for (const r of rows) if (await fillDetail(r, profile, alerts)) filled++;
+  return filled;
+}
+
+type DetailRow = CompanyRow & { job_id: number; ext_id: string; title: string; locations: string; url: string; apply_url: string | null; posted_at: number | null; old_desc: string | null };
+
+/** Loads one job's full posting, stores it and re-checks the job against your rules. True when a description was stored. */
+async function fillDetail(r: DetailRow, profile: Profile, alerts: ReturnType<typeof getAlertSettings>): Promise<boolean> {
+  const db = getDb();
     const adapter = getAdapter(r.ats);
-    if (!adapter?.fetchDetail) continue;
+    if (!adapter?.fetchDetail) return false;
     const raw: RawJob = { extId: r.ext_id, title: r.title, locations: parseJson(r.locations, []), url: r.url, applyUrl: r.apply_url || undefined, postedAt: r.posted_at };
     let extra: Partial<RawJob>;
-    try { extra = await adapter.fetchDetail(toRef(r), raw); } catch { continue; }
+    try { extra = await adapter.fetchDetail(toRef(r), raw); } catch {
+      // Failed: judge the job on what we have for now (a negative stamp), and try again in 12 hours.
+      db.prepare("UPDATE jobs SET detail_at = ? WHERE id = ?").run(-Date.now(), r.job_id);
+      return false;
+    }
     const description = (extra.description || "").slice(0, 20000);
-    if (description.length < 40) continue;
+    if (description.length < 40 || description.length <= (r.old_desc || "").length) {
+      db.prepare("UPDATE jobs SET detail_at = ? WHERE id = ?").run(Date.now(), r.job_id);
+      return false;
+    }
     const e = evaluateJob({ title: r.title, locations: raw.locations, description, postedAt: r.posted_at }, profile);
     const local = skillsFromJd(description);
     const priority = computePriority({ isContact: !!r.is_contact, isNewGrad: e.isNewGrad, fit: null, eligible: e.eligible }, alerts);
     db.prepare(`UPDATE jobs SET description = ?, url = COALESCE(?, url), apply_url = COALESCE(?, apply_url), team = COALESCE(team, ?),
         rule_pass = ?, rule_reasons = ?, exp_min = ?, batch_years = ?, eligible = ?, dealbreakers = ?, is_newgrad = ?, is_ghost = ?, priority = ?,
-        must_skills = ?, nice_skills = ?, fit_score = NULL, fit_reason = NULL, scored_at = NULL, score_attempts = 0 WHERE id = ?`).run(
+        must_skills = ?, nice_skills = ?, fit_score = NULL, fit_reason = NULL, scored_at = NULL, score_attempts = 0,
+        ai_exp_min = NULL, ai_exp_quote = NULL, detail_at = ? WHERE id = ?`).run(
       description, extra.url || null, extra.applyUrl || null, extra.team || null,
       e.pass ? 1 : 0, JSON.stringify(e.reasons), e.expMin, JSON.stringify(e.batchYears), e.eligible, JSON.stringify(e.dealbreakers),
       e.isNewGrad ? 1 : 0, e.isGhost ? 1 : 0, priority,
-      local.must.length ? JSON.stringify(local.must) : null, local.nice.length ? JSON.stringify(local.nice) : null, r.job_id);
+      local.must.length ? JSON.stringify(local.must) : null, local.nice.length ? JSON.stringify(local.nice) : null, Date.now(), r.job_id);
     if (e.pass) refreshLocalAts(r.job_id);
-    filled++;
-  }
-  return filled;
+    return true;
+}
+
+/**
+ * Opening a job whose full posting hasn't been loaded yet fetches it right then (dashboard only, ~1–3 s),
+ * so you never read a summary-only job. Returns true when the stored job changed.
+ */
+export async function loadJobDetailNow(jobId: number): Promise<boolean> {
+  const ats = DETAIL_ATS_LIST.map((a) => `'${a}'`).join(",");
+  const r = getDb().prepare(`SELECT j.id, j.ext_id, j.title, j.locations, j.url, j.apply_url, j.posted_at, j.exp_min, j.description AS old_desc, c.* , j.id AS job_id
+      FROM jobs j JOIN companies c ON c.id = j.company_id
+      WHERE j.id = ? AND j.closed_at IS NULL AND c.ats IN (${ats}) AND (j.detail_at IS NULL OR j.detail_at < 0)`).get(jobId) as DetailRow | undefined;
+  if (!r) return false;
+  try { return await fillDetail(r, getProfile(), getAlertSettings()); } catch { return false; }
 }
 
 /** Recomputes the ATS score for a job against the stored resume (no AI needed). */
