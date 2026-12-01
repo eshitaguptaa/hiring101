@@ -1,0 +1,70 @@
+# Hiring101 Radar — runs every 15 minutes on GitHub's computers. Nothing of yours needs to be switched on.
+# Your data lives encrypted in your PRIVATE data repository; this public log only ever shows counts.
+name: Radar
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"   # GitHub may start runs a few minutes late at busy times
+  workflow_dispatch: {}        # "Run workflow" button in the Actions tab
+
+concurrency:
+  group: radar                 # never two runs at once (they share one database)
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  radar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      QUIET_LOGS: "1"
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      HEALTHCHECK_URL: ${{ secrets.HEALTHCHECK_URL }}
+      DATA_KEY: ${{ secrets.DATA_KEY }}
+      DATA_REPO_URL: git@github.com:${{ vars.DATA_REPO }}.git
+    steps:
+      - name: Check setup
+        env:
+          HAS_DEPLOY_KEY: ${{ secrets.DATA_DEPLOY_KEY != '' }}
+          DATA_REPO: ${{ vars.DATA_REPO }}
+        run: |
+          missing=""
+          [ -z "$DATA_KEY" ] && missing="$missing DATA_KEY"
+          [ "$HAS_DEPLOY_KEY" != "true" ] && missing="$missing DATA_DEPLOY_KEY"
+          [ -z "$TELEGRAM_BOT_TOKEN" ] && missing="$missing TELEGRAM_BOT_TOKEN"
+          [ -z "$DATA_REPO" ] && missing="$missing DATA_REPO(variable)"
+          if [ -n "$missing" ]; then echo "::error::Missing in Settings → Secrets and variables → Actions:$missing"; exit 1; fi
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Reuse installed packages
+        id: deps
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: deps-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
+
+      - name: Install packages
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: npm ci --no-audit --no-fund
+
+      - name: Connect to the private data repository
+        env:
+          DEPLOY_KEY: ${{ secrets.DATA_DEPLOY_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/data_key
+          chmod 600 ~/.ssh/data_key
+          ssh-keyscan -t ed25519,rsa github.com >> ~/.ssh/known_hosts 2>/dev/null
+          echo "GIT_SSH_COMMAND=ssh -i $HOME/.ssh/data_key -o IdentitiesOnly=yes" >> "$GITHUB_ENV"
+
+      - name: Radar run
+        run: npm run radar:once

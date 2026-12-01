@@ -1,0 +1,40 @@
+services:
+  web:
+    build: .
+    image: hiring101
+    command: ["npx", "next", "start", "-p", "3000", "-H", "0.0.0.0"]
+    env_file: .env
+    volumes:
+      - ./storage:/app/storage
+    restart: unless-stopped
+    expose:
+      - "3000"
+
+  worker:
+    image: hiring101
+    command: ["node", "--import", "tsx", "src/worker/index.ts"]
+    env_file: .env
+    volumes:
+      - ./storage:/app/storage
+    restart: unless-stopped
+    depends_on:
+      - web
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - DOMAIN=${DOMAIN:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+
+volumes:
+  caddy_data:
+  caddy_config:

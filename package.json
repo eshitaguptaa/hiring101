@@ -1,0 +1,46 @@
+{
+  "name": "hiring101",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start -p 3000",
+    "worker": "node --import tsx src/worker/index.ts",
+    "lint": "eslint",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "seed:demo": "tsx scripts/seed-demo.ts",
+    "doctor": "node --import tsx scripts/doctor.ts",
+    "test:e2e": "node tests/e2e/run-radar-e2e.mjs",
+    "radar:once": "node --import tsx scripts/actions-run.ts",
+    "sync": "node --import tsx scripts/sync.ts",
+    "dashboard": "node --import tsx scripts/dashboard.ts",
+    "test:actions": "node tests/e2e/run-actions-e2e.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/fraunces": "^5.3.0",
+    "@fontsource-variable/instrument-sans": "^5.3.0",
+    "better-sqlite3": "^13.2.0",
+    "next": "16.4.6",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "tsx": "^4.23.15",
+    "unpdf": "^2.2.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.20.7",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.4.6",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

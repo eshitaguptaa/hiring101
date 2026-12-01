@@ -1,0 +1,6 @@
+# DOMAIN comes from .env. Use your own subdomain or <your-ip-with-dashes>.sslip.io
+# (e.g. 129-154-10-20.sslip.io) and Caddy gets a free HTTPS certificate automatically.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy web:3000
+}

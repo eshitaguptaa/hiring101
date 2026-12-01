@@ -1,0 +1,40 @@
+# GitHub switches off timers in public repositories after 60 days without activity.
+# Once a week this checks the repository; if nothing was committed for 30 days it records a tiny commit,
+# and it re-enables the Radar timer in case GitHub had already switched it off.
+name: Keep the radar on
+
+on:
+  schedule:
+    - cron: "23 4 * * 1"     # Mondays, 09:53 IST
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Record activity if the repository has been quiet for 30 days
+        run: |
+          last=$(git log -1 --format=%ct)
+          if [ $(( $(date +%s) - last )) -gt 2592000 ]; then
+            date -u +%Y-%m-%dT%H:%MZ > .github/keepalive.txt
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .github/keepalive.txt
+            git commit -m "Keep the radar timer on"
+            git push
+          else
+            echo "Repository active recently — nothing to do."
+          fi
+
+      - name: Make sure the Radar timer is switched on
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X PUT "repos/${{ github.repository }}/actions/workflows/radar.yml/enable"
+          gh api -X PUT "repos/${{ github.repository }}/actions/workflows/keepalive.yml/enable"
