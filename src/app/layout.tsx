@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import "@fontsource-variable/instrument-sans";
+import "@fontsource-variable/fraunces/opsz.css";
 import "./globals.css";
 
 export const metadata: Metadata = {

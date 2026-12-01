@@ -118,8 +118,8 @@ const smartrecruiters: Adapter = {
           extId: p.id,
           title: p.name,
           locations: [p.location?.fullLocation || [p.location?.city, p.location?.region, "India"].filter(Boolean).join(", "), p.location?.remote ? "Remote" : ""].filter(Boolean),
+          // The job page has the "I'm interested" (apply) button. The direct apply link only comes with the details.
           url: `https://jobs.smartrecruiters.com/${c.slug}/${p.id}`,
-          applyUrl: `https://jobs.smartrecruiters.com/oneclick-ui/company/${c.slug}/publication/${p.id}`,
           team: p.department?.label,
           postedAt: toMs(p.releasedDate),
           needsDetail: true,

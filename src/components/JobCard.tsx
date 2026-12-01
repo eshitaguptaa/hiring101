@@ -4,9 +4,12 @@ import { useState } from "react";
 import type { FeedJob } from "@/lib/radarData";
 import { timeAgo } from "@/lib/text";
 import { postedTs } from "@/lib/format";
+import { FitRing, Icon, Monogram } from "./ui";
 
-const BAR: Record<string, string> = { red: "bg-red-500", yellow: "bg-amber-400", white: "bg-slate-300" };
-const PRI_LABEL: Record<string, string> = { red: "Dream match", yellow: "Good match", white: "Worth a look" };
+const PRI: Record<string, { label: string; cls: string } | undefined> = {
+  red: { label: "Dream match", cls: "bg-red-50 text-red-700 border-red-100" },
+  yellow: { label: "Good match", cls: "bg-amber-50 text-amber-800 border-amber-100" },
+};
 const DISMISS_REASONS = ["Too senior", "Wrong stack", "Wrong city", "Not eligible", "Not interested", "Already applied elsewhere"];
 
 /** Clipboard API needs HTTPS; fall back to a prompt the user can copy from. */
@@ -40,96 +43,121 @@ export function referralText(j: FeedJob, intro = "I think I'm a strong fit"): st
   return `Hi${j.contact_name ? ` ${j.contact_name.split(" ")[0]}` : ""}! Hope you're doing well. ${j.company} just opened "${j.title}"${j.locations[0] ? ` (${j.locations[0]})` : ""} — job ID ${j.ext_id.replace(/^\/job\/.*_/, "")}.\n${j.url}\n\n${intro.replace(/[.\s]+$/, "")}${j.must_skills?.length ? ` (${j.must_skills.slice(0, 3).join(", ")})` : ""}. Would you be open to referring me? I can send my resume right away. Thank you!`;
 }
 
-export function Badges({ j, compact = false }: { j: FeedJob; compact?: boolean }) {
+const tone = {
+  good: "bg-emerald-50 text-emerald-700 border-emerald-100",
+  bad: "bg-red-50 text-red-700 border-red-100",
+  warn: "bg-amber-50 text-amber-800 border-amber-100",
+  info: "bg-[#eef2fb] text-[#2f4f9e] border-[#e0e7f7]",
+  plain: "bg-sunk text-ink-2 border-line",
+  dim: "bg-sunk text-muted border-line",
+} as const;
+
+export function Badges({ j, compact = false, showFit = false }: { j: FeedJob; compact?: boolean; showFit?: boolean }) {
   const b: React.ReactNode[] = [];
-  if (j.is_newgrad) b.push(<span key="ng" className="chip bg-violet-100 text-violet-800">🎓 New-grad drive</span>);
-  if (j.eligible === "yes") b.push(<span key="el" className="chip bg-emerald-50 text-emerald-700">Eligible ✓</span>);
-  if (j.eligible === "no") b.push(<span key="el" className="chip bg-red-50 text-red-700">Not eligible</span>);
-  if (j.batch_years.length) b.push(<span key="by" className="chip bg-slate-100 text-slate-700">Batch {j.batch_years.join("/")}</span>);
-  if (j.exp_min != null) b.push(<span key="ex" className={`chip ${j.exp_min <= 1 ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>{j.exp_min <= 1 ? `${j.exp_min}–1 yrs` : `${j.exp_min}+ yrs`}</span>);
-  if (j.fit_score != null) b.push(<span key="fit" className={`chip ${j.fit_score >= 70 ? "bg-indigo-100 text-indigo-800" : j.fit_score >= 55 ? "bg-indigo-50 text-indigo-700" : "bg-slate-100 text-slate-600"}`}>Fit {j.fit_score}</span>);
-  else if (j.rule_pass) b.push(<span key="fit" className="chip bg-slate-50 text-slate-500">Fit pending</span>);
-  if (j.ats_score != null) b.push(<span key="ats" className={`chip ${j.ats_verdict === "Pass" ? "bg-emerald-50 text-emerald-700" : j.ats_verdict === "Borderline" ? "bg-amber-50 text-amber-800" : "bg-red-50 text-red-700"}`}>ATS {j.ats_score} · {j.ats_verdict}</span>);
-  if (j.is_contact) b.push(<span key="ct" className="chip bg-sky-50 text-sky-800">👥 Contact{j.contact_name ? `: ${j.contact_name}` : ""}</span>);
-  if (j.repost_count > 0) b.push(<span key="rp" className="chip bg-orange-50 text-orange-800">♻️ Reposted {j.repost_count}×</span>);
-  if (j.is_ghost) b.push(<span key="gh" className="chip bg-slate-100 text-slate-500">👻 Likely evergreen</span>);
+  const c = (key: string, t: keyof typeof tone, children: React.ReactNode, title?: string) => b.push(<span key={key} title={title} className={`chip ${tone[t]}`}>{children}</span>);
+  if (j.is_newgrad) c("ng", "info", <><Icon name="cap" className="h-3.5 w-3.5" />New-grad drive</>);
+  if (j.eligible === "yes") c("el", "good", <><Icon name="check" className="h-3 w-3" strokeWidth={2.4} />Eligible</>);
+  if (j.eligible === "no") c("el", "bad", "Not eligible");
+  if (j.batch_years.length) c("by", "plain", `Batch ${j.batch_years.join(", ")}`);
+  if (j.exp_min != null) {
+    const tooMuch = j.dealbreakers.some((d) => d.kind === "experience");
+    c("ex", tooMuch ? "bad" : "good", j.exp_min === 0 ? "No experience needed" : `${j.exp_min}+ yrs experience`, tooMuch ? "More than your limit in Settings → Eligibility" : "Within your limit in Settings → Eligibility");
+  }
+  if (showFit) {
+    if (j.fit_score != null) c("fit", j.fit_score >= 70 ? "good" : "plain", `Fit ${j.fit_score}`);
+    else if (j.rule_pass) c("fit", "dim", "Fit pending");
+  }
+  if (j.ats_score != null) c("ats", j.ats_verdict === "Pass" ? "good" : j.ats_verdict === "Borderline" ? "warn" : "bad", `ATS ${j.ats_score}, ${j.ats_verdict?.toLowerCase()}`);
+  if (j.is_contact) c("ct", "info", <><Icon name="users" className="h-3.5 w-3.5" />{j.contact_name ? `Contact: ${j.contact_name}` : "Contact"}</>);
+  if (j.repost_count > 0) c("rp", "warn", <><Icon name="repeat" className="h-3.5 w-3.5" />Reposted {j.repost_count}×</>, "Same role posted again. Often means it's hard to fill, or it's evergreen.");
+  if (j.is_ghost) c("gh", "dim", <><Icon name="ghost" className="h-3.5 w-3.5" />Likely evergreen</>, "Open for a long time or reposted often. May not be actively hiring.");
   if (!compact) for (const d of j.dealbreakers.filter((d) => !["batch", "experience"].includes(d.kind)))
-    b.push(<span key={d.label} className={`chip ${d.blocking ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-800"}`}>⚠️ {d.label}</span>);
-  return <div className="flex flex-wrap gap-1">{b}</div>;
+    c(d.label, d.blocking ? "bad" : "warn", <><Icon name="alert" className="h-3.5 w-3.5" />{d.label}</>);
+  return b.length ? <div className="flex flex-wrap gap-1.5">{b}</div> : null;
 }
 
-export function JobCard({ j, now, onChange, compact = false }: { j: FeedJob; now: number; onChange: () => void; compact?: boolean }) {
+export function JobCard({ j, now, onChange }: { j: FeedJob; now: number; onChange: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const [dismissOpen, setDismissOpen] = useState(false);
+  const [menu, setMenu] = useState(false);
   const [copied, setCopied] = useState(false);
   const ts = postedTs(j);
-  const fresh = now - ts < 2 * 3600_000;
+  const fresh = !j.closed_at && !j.baseline && now - ts < 2 * 3600_000;
+  const pri = j.closed_at ? undefined : PRI[j.priority || "white"];
+  const places = j.locations.slice(0, 3).join(", ") || "India";
 
   async function act(action: string, extra: Record<string, unknown> = {}) {
     setBusy(action);
     await fetch(`/api/jobs/${j.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...extra }) });
     setBusy(null);
-    setDismissOpen(false);
+    setMenu(false);
     onChange();
   }
 
   return (
-    <div className={`card relative overflow-hidden p-4 pl-5 ${j.status === "pipeline" ? "opacity-70" : ""}`}>
-      <span aria-hidden title={PRI_LABEL[j.priority || "white"]} className={`absolute inset-y-0 left-0 w-1 ${j.closed_at ? "bg-slate-300" : BAR[j.priority || "white"]}`} />
-      <div className="flex items-start gap-3">
+    <article className={`card group/card relative transition-shadow hover:shadow-lift ${j.status === "pipeline" || j.closed_at ? "bg-white/70" : ""}`}>
+      <div className="flex gap-4 p-5 pb-4">
+        <Monogram name={j.company} />
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline gap-x-2">
-            <span className="text-[13px] font-semibold text-slate-600">{j.company}</span>
-            <span className={`text-xs ${fresh ? "font-semibold text-emerald-600" : "text-muted"}`}>{fresh && "● "}{timeAgo(ts, now)}</span>
-            {j.baseline ? <span className="text-[11px] text-muted">(before Radar started)</span> : null}
-            {j.closed_at ? (
-              <span className="chip bg-red-50 text-red-700" title={j.closed_reason || ""}>
-                ❌ Closed {timeAgo(j.closed_at, now)} · was open {openFor(ts, j.closed_at)}
-              </span>
-            ) : null}
-            {j.status === "pipeline" && <span className="chip bg-indigo-50 text-indigo-700">In pipeline</span>}
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px]">
+            <span className="font-semibold text-ink-2">{j.company}</span>
+            {pri && <span className={`chip ${pri.cls}`}>{pri.label}</span>}
+            {j.status === "pipeline" && <span className="chip border-brand/15 bg-brand-soft text-brand-deep"><Icon name="check" className="h-3 w-3" strokeWidth={2.4} />In pipeline</span>}
+            {j.closed_at ? <span className="chip border-red-100 bg-red-50 text-red-700" title={j.closed_reason || ""}>Closed {timeAgo(j.closed_at, now)}, was open {openFor(ts, j.closed_at)}</span> : null}
           </div>
-          <Link href={`/jobs/${j.id}`} className="block truncate text-[16px] font-semibold leading-snug tracking-tight text-ink hover:text-brand">{j.title}</Link>
-          <div className="mb-1.5 truncate text-xs text-muted">
-            {j.locations.slice(0, 3).join(" · ") || "India"}{j.dup_count ? ` · +${j.dup_count} more location${j.dup_count > 1 ? "s" : ""}` : ""}
-            {j.team ? ` · ${j.team}` : ""}
+          <Link href={`/jobs/${j.id}`} className="mt-1 block text-[16.5px] font-semibold leading-snug tracking-[-0.01em] text-ink decoration-brand/40 underline-offset-[3px] hover:underline">
+            <span className="line-clamp-2">{j.title}</span>
+          </Link>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-muted">
+            <span className="flex min-w-0 items-center gap-1"><Icon name="pin" className="h-3.5 w-3.5 text-faint" /><span className="truncate">{places}{j.dup_count ? ` +${j.dup_count} more` : ""}</span></span>
+            {j.team && <span className="truncate">{j.team}</span>}
+            <span className={`flex items-center gap-1 ${fresh ? "font-medium text-emerald-700" : ""}`}>
+              {fresh ? <span className="h-1.5 w-1.5 rounded-full bg-fresh" /> : <Icon name="clock" className="h-3.5 w-3.5 text-faint" />}
+              {j.baseline ? "Before the radar started" : timeAgo(ts, now)}
+            </span>
           </div>
-          <Badges j={j} compact={compact} />
-          {!compact && j.fit_reason && <div className="mt-1.5 text-xs italic text-slate-500">{j.fit_reason}</div>}
-          {!compact && j.ats_missing && j.ats_missing.length > 0 && (
-            <div className="mt-1 text-xs text-slate-500">Missing keywords: <span className="text-slate-700">{j.ats_missing.slice(0, 6).join(", ")}</span></div>
+          <div className="mt-3"><Badges j={j} /></div>
+          {j.fit_reason && <p className="mt-2.5 max-w-[75ch] text-[13px] leading-relaxed text-ink-2">{j.fit_reason}</p>}
+          {j.ats_missing && j.ats_missing.length > 0 && (
+            <p className="mt-1 text-[12.5px] text-muted">Missing from your resume: <span className="text-ink-2">{j.ats_missing.slice(0, 6).join(", ")}</span></p>
+          )}
+        </div>
+        <FitRing score={j.fit_score} size={44} />
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-5 py-2.5">
+        {!j.closed_at && <a href={j.apply_url || j.url} target="_blank" rel="noreferrer" className="btn-primary">Apply<Icon name="external" className="h-3.5 w-3.5 opacity-80" /></a>}
+        {j.status !== "pipeline" && !j.closed_at && (
+          <>
+            <button className="btn-ghost" disabled={!!busy} onClick={() => act("pipeline", { stage: "applied" })}><Icon name="check" className="h-3.5 w-3.5" />I applied</button>
+            <button className="btn-quiet" disabled={!!busy} onClick={() => act("pipeline", { stage: "saved" })}><Icon name="bookmark" className="h-3.5 w-3.5" />Save</button>
+          </>
+        )}
+        <Link href={`/jobs/${j.id}`} className="btn-quiet">Details and ATS</Link>
+        {j.is_contact ? (
+          <button className="btn-quiet" onClick={async () => { await copyReferral(j); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>
+            <Icon name={copied ? "check" : "copy"} className="h-3.5 w-3.5" />{copied ? "Copied" : "Copy referral ask"}
+          </button>
+        ) : null}
+        <div className="relative ml-auto">
+          {j.status === "dismissed" ? (
+            <button className="btn-quiet" onClick={() => act("restore")}>Restore</button>
+          ) : (
+            <>
+              <button className="btn-quiet !px-2" aria-label="Dismiss" aria-expanded={menu} onClick={() => setMenu((v) => !v)}><Icon name="more" className="h-4 w-4" /></button>
+              {menu && (
+                <>
+                  <div className="fixed inset-0 z-10" onClick={() => setMenu(false)} />
+                  <div className="absolute bottom-full right-0 z-20 mb-1.5 w-56 animate-rise rounded-[12px] bg-white p-1.5 shadow-pop">
+                    <div className="px-2.5 pb-1 pt-1.5 text-[12px] font-medium text-muted">Dismiss because…</div>
+                    {DISMISS_REASONS.map((r) => (
+                      <button key={r} className="block w-full rounded-[8px] px-2.5 py-1.5 text-left text-[13px] text-ink-2 hover:bg-sunk hover:text-ink" onClick={() => act("dismiss", { reason: r })}>{r}</button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </>
           )}
         </div>
       </div>
-      <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
-        <a href={j.apply_url || j.url} target="_blank" rel="noreferrer" className="btn-primary !py-1 text-xs">Apply form</a>
-        <Link href={`/jobs/${j.id}`} className="btn-ghost !py-1 text-xs">Details & ATS</Link>
-        {j.status !== "pipeline" && (
-          <>
-            <button className="btn-ghost !py-1 text-xs" disabled={!!busy} onClick={() => act("pipeline", { stage: "applied" })}>I applied</button>
-            <button className="btn-ghost !py-1 text-xs" disabled={!!busy} onClick={() => act("pipeline", { stage: "saved" })}>Save</button>
-          </>
-        )}
-        {j.is_contact ? (
-          <button className="btn-ghost !py-1 text-xs" onClick={async () => { await copyReferral(j); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>
-            {copied ? "Copied ✓" : "Copy referral ask"}
-          </button>
-        ) : null}
-        {j.status === "dismissed" ? (
-          <button className="btn-ghost !py-1 text-xs" onClick={() => act("restore")}>Restore</button>
-        ) : (
-          <div className="relative ml-auto">
-            <button className="btn !py-1 text-xs text-muted hover:text-ink" onClick={() => setDismissOpen((v) => !v)}>Dismiss</button>
-            {dismissOpen && (
-              <div className="absolute right-0 z-10 mt-1 w-48 rounded-lg border border-line bg-white p-1 shadow-lg">
-                {DISMISS_REASONS.map((r) => (
-                  <button key={r} className="block w-full rounded px-2 py-1.5 text-left text-xs hover:bg-slate-50" onClick={() => act("dismiss", { reason: r })}>{r}</button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
+    </article>
   );
 }

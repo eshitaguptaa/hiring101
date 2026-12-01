@@ -47,7 +47,7 @@ Your laptop sleeps, so for real alerts run it 24/7 on the free Oracle VM: **[doc
 
 | Command | What it proves | Network needed |
 |---|---|---|
-| `npm test` | 47 automated tests: every job-board adapter against response formats taken from the live APIs, the filtering rules (batch, experience, CGPA, seniority, India), ATS scoring, every API route, login security, Telegram alerts/buttons/retries, Gemini scoring, reminders and auto-discovery | No |
+| `npm test` | 69 automated tests: every job-board adapter against response formats taken from the live APIs, the filtering rules (batch, experience, CGPA, seniority, India), ATS scoring, every API route, Telegram alerts/buttons/retries, Gemini scoring, reminders and auto-discovery | No |
 | `npm run test:e2e` | Starts the **real worker** against a simulated internet and checks that a new posting becomes exactly one ringing Telegram alert in seconds, and that the senior role next to it does **not** alert | No |
 | `npm run doctor` | **Live self-check on your machine:** fetches every contact company's feed plus one board per platform, checks job details parse, validates your Telegram bot (sends a test alert), makes one real Gemini call, pings the watchdog and reports the worker heartbeat | Yes |
 
@@ -93,7 +93,7 @@ The same live self-check is in the app under **Settings → Self-check**. Run it
 - **Missed-alert catch-up** now covers 24 h (was 6 h), still-open postings only.
 - **Automatic tidy-up (every 6 h)**: events older than 60 days and the full text of postings closed 90+ days ago are trimmed. Closed-history rows, pipeline jobs and your settings are never touched.
 - **Stuck "Fit scoring…"**: after 3 failed Gemini attempts the alert stops showing it, and scoring is retried for 2 days.
-- Worker survives unexpected errors (Docker restarts it if it truly dies); login password check is timing-safe.
+- Worker survives unexpected errors (Docker restarts it if it truly dies); the app has no login page, so on a server Caddy asks for a password and on your PC the dashboard only listens on localhost.
 
 ## "Not covered" list (Sources page)
 Open **Sources → Not covered — check these by hand**. It shows:

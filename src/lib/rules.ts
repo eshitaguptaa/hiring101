@@ -109,6 +109,13 @@ export function extractBatchYears(text: string): number[] {
   return [...years].sort();
 }
 
+/** How many years of experience a posting may ask for and still count as eligible (Settings → Eligibility). */
+export function maxExperience(profile: Pick<Profile, "maxExperienceYears">): number {
+  const v = Number(profile.maxExperienceYears);
+  return Number.isFinite(v) && v >= 0 ? v : 1;
+}
+export const experienceLabel = (years: number) => `Needs ${years}+ yrs`;
+
 export type Dealbreaker = { kind: "cgpa" | "percentage" | "backlogs" | "bond" | "degree" | "shift" | "batch" | "experience" | "relocation"; label: string; blocking: boolean };
 
 export function extractDealbreakers(text: string, profile: Profile, batchYears: number[], expMin: number | null): Dealbreaker[] {
@@ -145,8 +152,8 @@ export function extractDealbreakers(text: string, profile: Profile, batchYears: 
   if (batchYears.length && !batchYears.includes(profile.batchYear)) {
     out.push({ kind: "batch", label: `Only ${batchYears.join("/")} batch`, blocking: true });
   }
-  if (expMin != null && expMin >= 2) {
-    out.push({ kind: "experience", label: `Needs ${expMin}+ yrs`, blocking: true });
+  if (expMin != null && expMin > maxExperience(profile)) {
+    out.push({ kind: "experience", label: experienceLabel(expMin), blocking: true });
   }
   return out;
 }
@@ -197,7 +204,7 @@ export function evaluateJob(
 
   let eligible: RuleResult["eligible"] = "unknown";
   if (dealbreakers.some((d) => d.blocking)) eligible = "no";
-  else if (batchYears.includes(profile.batchYear) || (expMin != null && expMin <= 1) || isNewGrad) eligible = "yes";
+  else if (batchYears.includes(profile.batchYear) || (expMin != null && expMin <= maxExperience(profile)) || isNewGrad) eligible = "yes";
   if (eligible === "no") reasons.push(...dealbreakers.filter((d) => d.blocking).map((d) => d.label));
 
   return { pass: reasons.length === 0, isIndia, reasons, expMin, batchYears, eligible, dealbreakers, isNewGrad, isGhost };

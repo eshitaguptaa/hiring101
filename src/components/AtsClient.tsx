@@ -3,17 +3,21 @@ import { useEffect, useState } from "react";
 import { AtsResultView, type AtsResponse } from "./AtsResultView";
 import type { ParseReport } from "@/lib/ats";
 import { timeAgo } from "@/lib/text";
+import { Icon, PageHeader } from "./ui";
 
 type ResumeInfo = { file_name: string; uploaded_at: number; parse: ParseReport; preview: string; rescored?: number } | null;
 
 export function ResumeUploader({ onChange }: { onChange?: (r: ResumeInfo) => void }) {
   const [info, setInfo] = useState<ResumeInfo>(null);
+  const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [drag, setDrag] = useState(false);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
-  useEffect(() => { fetch("/api/resume").then((r) => r.json()).then((d) => { setInfo(d); onChange?.(d); }); }, [onChange]);
+  useEffect(() => { fetch("/api/resume").then((r) => r.json()).then((d) => { setInfo(d); setLoaded(true); onChange?.(d); }); }, [onChange]);
 
   async function upload(file: File) {
+    if (file.type !== "application/pdf") return setErr("That isn't a PDF. Export your resume as PDF first.");
     setBusy(true); setErr(""); setMsg("");
     const fd = new FormData();
     fd.append("file", file);
@@ -22,32 +26,43 @@ export function ResumeUploader({ onChange }: { onChange?: (r: ResumeInfo) => voi
     setBusy(false);
     if (!r.ok) return setErr(d.error);
     setInfo(d); onChange?.(d);
-    setMsg(`Saved. Re-scored ATS for ${d.rescored} recent matches.`);
+    setMsg(`Saved. ATS scores re-checked for ${d.rescored} recent matches.`);
   }
 
+  const score = info?.parse.score;
   return (
-    <div className="card p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="font-semibold">Master resume</div>
-          <div className="text-xs text-muted">
-            {info ? <>{info.file_name} · uploaded {timeAgo(info.uploaded_at)} · parseability <b>{info.parse.score}/100</b></> : "Export your Overleaf resume as PDF and upload it here."}
-          </div>
+    <section className="card"
+      onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
+      onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files?.[0]; if (f) void upload(f); }}>
+      <div className={`flex flex-wrap items-center gap-4 p-5 transition-colors ${drag ? "bg-brand-soft" : ""}`}>
+        <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-[11px] ${info ? "bg-brand-soft text-brand" : "bg-sunk text-faint ring-1 ring-line"}`}><Icon name="file" className="h-5 w-5" /></span>
+        <div className="min-w-0 flex-1">
+          <h2 className="h2">Your resume</h2>
+          <p className="truncate text-[13px] text-muted">
+            {!loaded ? "Loading…" : info ? <>{info.file_name}, uploaded {timeAgo(info.uploaded_at)}</> : "Export your resume from Overleaf as a PDF, then drop it here."}
+          </p>
         </div>
-        <label className={`btn-primary cursor-pointer ${busy ? "opacity-50" : ""}`}>
-          {busy ? "Reading PDF…" : info ? "Replace PDF" : "Upload PDF"}
-          <input type="file" accept="application/pdf" className="hidden" disabled={busy} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+        {score != null && (
+          <div className="text-right">
+            <div className={`display num text-[22px] font-semibold leading-none ${score >= 80 ? "text-brand" : score >= 60 ? "text-amber-700" : "text-red-700"}`}>{score}</div>
+            <div className="mt-1 text-[11.5px] text-muted">readability</div>
+          </div>
+        )}
+        <label className={`${info ? "btn-ghost" : "btn-primary"} cursor-pointer ${busy ? "pointer-events-none opacity-60" : ""}`}>
+          <Icon name="upload" className="h-3.5 w-3.5" />{busy ? "Reading PDF…" : info ? "Replace PDF" : "Upload PDF"}
+          <input type="file" accept="application/pdf" className="sr-only" disabled={busy} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
         </label>
       </div>
-      {err && <div className="mt-2 text-sm text-red-600">{err}</div>}
-      {msg && <div className="mt-2 text-sm text-emerald-700">{msg}</div>}
+      {(err || msg) && <div className={`border-t border-line px-5 py-2.5 text-[13px] ${err ? "text-red-700" : "text-emerald-700"}`}>{err || msg}</div>}
       {info && (
-        <details className="mt-3 text-sm">
-          <summary className="cursor-pointer text-muted">What the ATS sees (extracted text)</summary>
-          <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs">{info.preview}</pre>
+        <details className="group border-t border-line">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 px-5 py-3 text-[13px] font-medium text-muted hover:text-ink">
+            <Icon name="arrowRight" className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />What the ATS sees (extracted text)
+          </summary>
+          <pre className="mx-5 mb-5 max-h-72 overflow-auto whitespace-pre-wrap rounded-[10px] bg-sunk p-4 font-mono text-[12px] leading-relaxed text-ink-2 ring-1 ring-line">{info.preview}</pre>
         </details>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -68,36 +83,60 @@ export function AtsClient() {
     if (!r.ok) return setErr(d.error);
     setRes(d);
   }
+  const short = jd.trim().length < 80;
 
   return (
-    <div className="mx-auto max-w-4xl space-y-5">
-      <div>
-        <h1 className="h1">ATS Check</h1>
-        <p className="text-sm text-muted">Will your resume get past the filter? Score, verdict, and exactly which keywords to add where.</p>
-      </div>
-      <ResumeUploader />
-      <div className="card space-y-3 p-4">
-        <div className="font-semibold">Check against a job</div>
-        <p className="text-xs text-muted">Jobs from the Radar have a one-click check on their detail page. For anything else, paste the description here.</p>
-        <input className="input" placeholder="Label, e.g. Razorpay — SDE 1 (optional)" value={label} onChange={(e) => setLabel(e.target.value)} />
-        <textarea className="input min-h-48 font-mono text-xs" placeholder="Paste the full job description…" value={jd} onChange={(e) => setJd(e.target.value)} />
-        {err && <div className="text-sm text-red-600">{err}</div>}
-        <button className="btn-primary" disabled={busy || jd.trim().length < 80} onClick={run}>{busy ? "Scoring…" : "Run ATS check"}</button>
-      </div>
-      {res && <AtsResultView data={res} />}
-      {history.length > 0 && (
-        <div className="card p-4">
-          <div className="h2 mb-2">Recent checks</div>
-          <ul className="divide-y divide-line text-sm">
-            {history.map((h) => (
-              <li key={h.id} className="flex items-center justify-between py-1.5">
-                <span className="truncate">{h.label}</span>
-                <span className="shrink-0 text-xs text-muted"><b className="text-ink">{h.result.result.score}</b> · {h.result.result.verdict} · {timeAgo(h.created_at)}</span>
-              </li>
-            ))}
-          </ul>
+    <div className="mx-auto max-w-[1120px] space-y-6">
+      <PageHeader title="ATS Check" sub="Will your resume get past the filter? A score, a verdict, and which keywords to add where." />
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="min-w-0 space-y-5">
+          <ResumeUploader />
+          <section className="card">
+            <div className="panel-head">
+              <h2 className="h2">Check against a job</h2>
+              <span className="hidden text-[12.5px] text-muted sm:inline">Radar jobs have a one-click check on their page</span>
+            </div>
+            <div className="space-y-3 p-5">
+              <div>
+                <label className="label" htmlFor="ats-label">Label (optional)</label>
+                <input id="ats-label" className="input" placeholder="e.g. Razorpay, SDE 1" value={label} onChange={(e) => setLabel(e.target.value)} />
+              </div>
+              <div>
+                <label className="label" htmlFor="ats-jd">Job description</label>
+                <textarea id="ats-jd" className="textarea min-h-56 font-mono !text-[12.5px] leading-relaxed" placeholder="Paste the full job description here" value={jd} onChange={(e) => setJd(e.target.value)} />
+              </div>
+              {err && <div className="text-[13px] text-red-700">{err}</div>}
+              <div className="flex items-center gap-3">
+                <button className="btn-primary" disabled={busy || short} onClick={run}>{busy ? "Scoring…" : "Run ATS check"}</button>
+                {short && jd.length > 0 && <span className="text-[12.5px] text-muted">Paste the whole description, not just the title.</span>}
+              </div>
+            </div>
+          </section>
+          {res && <AtsResultView data={res} />}
         </div>
-      )}
+
+        <aside className="card lg:sticky lg:top-6">
+          <div className="panel-head"><h2 className="h2">Recent checks</h2></div>
+          {history.length === 0 ? (
+            <p className="px-5 py-6 text-[13px] text-muted">Your checks appear here so you can compare versions of your resume.</p>
+          ) : (
+            <ul className="divide-y divide-line">
+              {history.map((h) => {
+                const s = h.result.result.score;
+                return (
+                  <li key={h.id} className="flex items-center gap-3 px-5 py-3">
+                    <span className={`num grid h-9 w-9 shrink-0 place-items-center rounded-full text-[12.5px] font-semibold ${s >= 75 ? "bg-emerald-50 text-emerald-800" : s >= 55 ? "bg-amber-50 text-amber-900" : "bg-red-50 text-red-800"}`}>{s}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13.5px] font-medium text-ink">{h.label}</span>
+                      <span className="block text-[12px] text-muted">{h.result.result.verdict}, {timeAgo(h.created_at)}</span>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </aside>
+      </div>
     </div>
   );
 }

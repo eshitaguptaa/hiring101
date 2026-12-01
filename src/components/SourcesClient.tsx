@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { timeAgo } from "@/lib/text";
+import { Empty, Icon, Loading, Monogram, PageHeader, Segmented } from "./ui";
 
 type Company = {
   id: number; name: string; ats: string; slug: string; tier: string; is_contact: number; contact_name: string | null; muted: number;
@@ -15,7 +16,7 @@ type NotCovered = {
 type Data = { companies: Company[]; discovery: { total: number; probed: number; found: number }; notCovered: NotCovered };
 
 function cadence(c: Company) {
-  if (c.tier === "nonindia") return "daily";
+  if (c.tier === "nonindia") return "Daily";
   if (c.is_contact) return "1 min";
   if (c.last_fresher_post_at && Date.now() - c.last_fresher_post_at < 30 * 86400_000) return "3 min";
   return "5 min";
@@ -49,128 +50,151 @@ export function SourcesClient() {
   async function doImport() {
     const r = await fetch("/api/sources", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lines: importText }) });
     const d = await r.json();
-    setImportMsg(`${d.added} board(s) added · ${d.queued} name(s) queued for auto-discovery${d.unknown.length ? ` · couldn't recognise: ${d.unknown.slice(0, 3).join(", ")}` : ""}`);
+    setImportMsg(`Added ${d.added} ${d.added === 1 ? "board" : "boards"}. ${d.queued} ${d.queued === 1 ? "name" : "names"} queued for auto-discovery.${d.unknown.length ? ` Couldn't recognise: ${d.unknown.slice(0, 3).join(", ")}.` : ""}`);
     setImportText("");
     void load();
   }
 
-  if (!data) return <div className="text-sm text-muted">Loading…</div>;
+  if (!data) return <div className="mx-auto max-w-[1180px]"><Loading /></div>;
   const count = (t: typeof tab) => data.companies.filter((c) =>
     t === "contacts" ? c.is_contact : t === "errors" ? c.tier === "normal" && c.consecutive_failures > 0 : t === "nonindia" ? c.tier === "nonindia" : t === "off" ? c.tier === "disabled" || c.muted : c.tier === "normal").length;
+  const tabs = ([["watch", "Watching"], ["contacts", "Contacts"], ["errors", "Failing"], ["nonindia", "No India roles"], ["off", "Muted or off"]] as const).map(([k, l]) => [k, l, count(k)] as const);
+  const nc = data.notCovered;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5">
-      <div>
-        <h1 className="h1">Sources</h1>
-        <p className="text-sm text-muted">
-          Every career board the Radar watches. Contacts are checked every minute, companies that hired freshers in the last 30 days every 3 min, the rest every 5 min.
-          Auto-discovery has probed {data.discovery.probed}/{data.discovery.total} company names and found {data.discovery.found} boards.
-        </p>
-      </div>
+    <div className="mx-auto max-w-[1180px] space-y-6">
+      <PageHeader title="Sources" sub={<>Every careers board the radar watches.{data.discovery.total > 0 && <> Auto-discovery has tried {data.discovery.probed} of {data.discovery.total} company names and found {data.discovery.found} boards.</>}</>} />
 
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex flex-wrap rounded-lg border border-line bg-white p-0.5 text-sm">
-          {([["watch", "Watching"], ["contacts", "Contacts"], ["errors", "Erroring"], ["nonindia", "No India roles"], ["off", "Muted / off"]] as const).map(([k, l]) => (
-            <button key={k} onClick={() => setTab(k)} className={`rounded-md px-3 py-1 ${tab === k ? "bg-brand text-white" : "text-slate-600"}`}>{l} <span className="opacity-70">{count(k)}</span></button>
-          ))}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Segmented label="Which boards" value={tab} options={tabs} onChange={setTab} />
+        <div className="relative w-full sm:w-64">
+          <Icon name="search" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
+          <input className="input !pl-9" placeholder="Search companies" aria-label="Search companies" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
-        <input className="input !w-56 !py-1.5" placeholder="Search company" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
 
-      <div className="card overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className="border-b border-line text-left text-xs text-muted">
+      {rows.length === 0 ? <Empty icon="sources" title={q ? "No company by that name here" : "Nothing in this list"} /> : (
+      <div className="card overflow-hidden">
+        <div className="max-h-[70vh] overflow-auto">
+        <table className="w-full min-w-[860px] text-[13px]">
+          <thead className="sticky top-0 z-[1] bg-sunk text-left text-[12px] font-medium text-muted shadow-[0_1px_0_var(--color-line)]">
             <tr>
-              <th className="px-3 py-2">Company</th><th className="px-3 py-2">Platform</th><th className="px-3 py-2">Status</th>
-              <th className="px-3 py-2">Checked</th><th className="px-3 py-2 text-right">India jobs</th><th className="px-3 py-2 text-right">Matches</th>
-              <th className="px-3 py-2">Every</th><th className="px-3 py-2">Contact</th><th className="px-3 py-2"></th>
+              <th className="px-4 py-2.5 font-medium">Company</th><th className="px-3 py-2.5 font-medium">Status</th>
+              <th className="px-3 py-2.5 font-medium">Last checked</th><th className="px-3 py-2.5 text-right font-medium">India jobs</th><th className="px-3 py-2.5 text-right font-medium">Matches</th>
+              <th className="px-3 py-2.5 font-medium">Checked every</th><th className="px-3 py-2.5 font-medium">Contact</th><th className="px-4 py-2.5"><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
             {rows.slice(0, 400).map((c) => (
-              <tr key={c.id} className={c.muted ? "opacity-50" : ""}>
-                <td className="px-3 py-2 font-medium">{c.name}{c.source === "discovered" && <span className="ml-1 text-[10px] text-muted">auto</span>}</td>
-                <td className="px-3 py-2 text-xs text-muted">{c.ats}</td>
-                <td className="px-3 py-2 text-xs">
-                  {c.ats === "unsupported" ? <span className="text-amber-700" title={c.last_error || ""}>No public feed</span>
-                    : c.tier === "disabled" ? <span className="text-muted">Off</span>
-                    : c.consecutive_failures > 0 ? <span className="text-red-600" title={c.last_error || ""}>Error ×{c.consecutive_failures}</span>
-                    : c.last_ok_at ? <span className="text-emerald-700">OK</span> : <span className="text-muted">Waiting</span>}
+              <tr key={c.id} className={`group hover:bg-sunk/70 ${c.muted ? "opacity-55" : ""}`}>
+                <td className="px-4 py-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <Monogram name={c.name} size="sm" />
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-ink">{c.name}</div>
+                      <div className="text-[11.5px] text-muted">{c.ats}{c.source === "discovered" ? ", found automatically" : ""}</div>
+                    </div>
+                  </div>
                 </td>
-                <td className="px-3 py-2 text-xs text-muted">{timeAgo(c.last_checked_at)}</td>
-                <td className="px-3 py-2 text-right">{c.india_jobs}</td>
-                <td className="px-3 py-2 text-right font-semibold">{c.matches || ""}</td>
-                <td className="px-3 py-2 text-xs text-muted">{c.tier === "disabled" ? "—" : cadence(c)}</td>
-                <td className="px-3 py-2">
-                  <div className="flex items-center gap-1">
-                    <input type="checkbox" checked={!!c.is_contact} onChange={(e) => patch(c.id, { is_contact: e.target.checked })} />
+                <td className="px-3 py-2.5"><Status c={c} /></td>
+                <td className="px-3 py-2.5 text-muted">{timeAgo(c.last_checked_at)}</td>
+                <td className="num px-3 py-2.5 text-right text-ink-2">{c.india_jobs}</td>
+                <td className="num px-3 py-2.5 text-right font-semibold text-ink">{c.matches || <span className="font-normal text-faint">0</span>}</td>
+                <td className="px-3 py-2.5 text-muted">{c.tier === "disabled" ? "Never" : cadence(c)}</td>
+                <td className="px-3 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <input type="checkbox" className="h-4 w-4 accent-[#0e7c70]" aria-label={`${c.name} is a contact company`} checked={!!c.is_contact} onChange={(e) => patch(c.id, { is_contact: e.target.checked })} />
                     {!!c.is_contact && (
-                      <input className="w-28 rounded border border-line px-1.5 py-0.5 text-xs" defaultValue={c.contact_name || ""} placeholder="Name"
+                      <input className="h-7 w-28 rounded-[7px] border border-line px-2 text-[12px] outline-none focus:border-brand" defaultValue={c.contact_name || ""} placeholder="Their name" aria-label="Contact name"
                         onBlur={(e) => e.target.value !== (c.contact_name || "") && patch(c.id, { contact_name: e.target.value })} />
                     )}
                   </div>
                 </td>
-                <td className="whitespace-nowrap px-3 py-2 text-right text-xs">
-                  {c.ats !== "unsupported" && c.tier !== "disabled" && <button className="text-brand hover:underline" onClick={() => patch(c.id, { checkNow: true })}>Check now</button>}
-                  <button className="ml-3 text-muted hover:text-ink" onClick={() => patch(c.id, { muted: !c.muted })}>{c.muted ? "Unmute" : "Mute"}</button>
-                  {c.ats !== "unsupported" && (
-                    <button className="ml-3 text-muted hover:text-ink" onClick={() => patch(c.id, { tier: c.tier === "disabled" ? "normal" : "disabled" })}>{c.tier === "disabled" ? "Enable" : "Disable"}</button>
-                  )}
+                <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                  <div className="flex justify-end gap-0.5 opacity-70 transition-opacity group-hover:opacity-100">
+                    {c.ats !== "unsupported" && c.tier !== "disabled" && <button className="btn-quiet !h-7 !px-2 text-[12px] !text-brand" onClick={() => patch(c.id, { checkNow: true })}>Check now</button>}
+                    <button className="btn-quiet !h-7 !px-2 text-[12px]" onClick={() => patch(c.id, { muted: !c.muted })}>{c.muted ? "Unmute" : "Mute"}</button>
+                    {c.ats !== "unsupported" && (
+                      <button className="btn-quiet !h-7 !px-2 text-[12px]" onClick={() => patch(c.id, { tier: c.tier === "disabled" ? "normal" : "disabled" })}>{c.tier === "disabled" ? "Turn on" : "Turn off"}</button>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-        {rows.length === 0 && <div className="px-4 py-8 text-center text-sm text-muted">Nothing here.</div>}
-        {rows.length > 400 && <div className="px-4 py-2 text-xs text-muted">Showing 400 of {rows.length}. Use search to narrow.</div>}
+        </div>
+        {rows.length > 400 && <div className="border-t border-line px-4 py-2.5 text-[12.5px] text-muted">Showing 400 of {rows.length}. Search to narrow it down.</div>}
       </div>
+      )}
 
-      <div className="card space-y-4 p-4" id="not-covered">
-        <div>
-          <div className="font-semibold">Not covered — check these by hand</div>
-          <p className="text-xs text-muted">The Radar can&apos;t alert you about these. Open their careers pages yourself, ideally once a day.</p>
-        </div>
-        <div>
-          <div className="mb-1 text-[13px] font-semibold text-ink">No readable job feed ({data.notCovered.manual.length})</div>
-          <ul className="divide-y divide-line text-sm">
-            {data.notCovered.manual.map((m) => (
-              <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
-                <span><span className="font-medium">{m.name}</span>{m.is_contact ? <span className="ml-1 text-[10px] text-muted">contact</span> : null}{m.note && <span className="ml-2 text-xs text-muted">{m.note}</span>}</span>
-                {m.url && <a className="text-brand hover:underline" href={m.url} target="_blank" rel="noreferrer">Open careers page ↗</a>}
-              </li>
-            ))}
-          </ul>
-        </div>
-        {data.notCovered.failing.length > 0 && (
-          <div>
-            <div className="mb-1 text-[13px] font-semibold text-red-700">Feed failing right now ({data.notCovered.failing.length})</div>
-            <ul className="text-sm">
-              {data.notCovered.failing.map((f) => <li key={f.id} className="py-0.5"><span className="font-medium">{f.name}</span> <span className="text-xs text-muted">failed {f.consecutive_failures}× — {f.last_error?.slice(0, 120)}</span></li>)}
-            </ul>
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_400px]">
+        <section className="card" id="not-covered">
+          <div className="panel-head">
+            <div>
+              <h2 className="h2">Not covered: check these yourself</h2>
+              <p className="text-[12.5px] text-muted">The radar can&apos;t alert you about these. Open their careers pages about once a day.</p>
+            </div>
           </div>
-        )}
-        <div>
-          <div className="mb-1 text-[13px] font-semibold text-ink">Board not found by auto-discovery ({data.notCovered.notFound.length}{data.notCovered.pending ? `, ${data.notCovered.pending} still being checked` : ""})</div>
-          {data.notCovered.notFound.length
-            ? <p className="text-xs leading-relaxed text-muted">{data.notCovered.notFound.join(" · ")}</p>
-            : <p className="text-xs text-muted">None yet.</p>}
-          <p className="mt-1 text-xs text-muted">If you know one of these uses Greenhouse, Lever, Ashby, SmartRecruiters or Workday, paste its careers link below and it joins the Radar.</p>
-        </div>
-      </div>
+          <div className="space-y-5 p-5">
+            <div>
+              <h3 className="mb-2 text-[13px] font-semibold text-ink">No readable job feed <span className="num font-normal text-muted">{nc.manual.length}</span></h3>
+              {nc.manual.length === 0 && <p className="text-[13px] text-muted">None.</p>}
+              <ul className="grid gap-1.5 sm:grid-cols-2">
+                {nc.manual.map((m) => (
+                  <li key={m.id}>
+                    <a className={`flex items-center gap-2.5 rounded-[10px] border border-line px-3 py-2 ${m.url ? "hover:border-line-strong hover:bg-sunk" : ""}`} href={m.url || undefined} target="_blank" rel="noreferrer">
+                      <Monogram name={m.name} size="sm" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-medium text-ink">{m.name}{m.is_contact ? <span className="ml-1.5 text-[11.5px] font-normal text-[#2f4f9e]">contact</span> : null}</span>
+                        {m.note && <span className="block truncate text-[11.5px] text-muted">{m.note}</span>}
+                      </span>
+                      {m.url && <Icon name="external" className="h-3.5 w-3.5 text-faint" />}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            {nc.failing.length > 0 && (
+              <div>
+                <h3 className="mb-2 text-[13px] font-semibold text-red-700">Feed failing right now <span className="num font-normal">{nc.failing.length}</span></h3>
+                <ul className="space-y-1 text-[13px]">
+                  {nc.failing.map((f) => <li key={f.id}><span className="font-medium">{f.name}</span> <span className="text-muted">failed {f.consecutive_failures} times: {f.last_error?.slice(0, 120)}</span></li>)}
+                </ul>
+              </div>
+            )}
+            <div>
+              <h3 className="mb-1.5 text-[13px] font-semibold text-ink">Board not found yet <span className="num font-normal text-muted">{nc.notFound.length}{nc.pending ? `, ${nc.pending} still being checked` : ""}</span></h3>
+              {nc.notFound.length
+                ? <div className="flex flex-wrap gap-1.5">{nc.notFound.map((n) => <span key={n} className="chip border-line bg-sunk text-ink-2">{n}</span>)}</div>
+                : <p className="text-[13px] text-muted">None yet.</p>}
+              <p className="mt-2 text-[12.5px] text-muted">If you know one of these uses Greenhouse, Lever, Ashby, SmartRecruiters or Workday, add its careers link and it joins the radar.</p>
+            </div>
+          </div>
+        </section>
 
-      <div className="card space-y-3 p-4">
-        <div className="font-semibold">Add companies</div>
-        <p className="text-xs text-muted">
-          One per line. Paste a careers URL (Greenhouse, Lever, Ashby, SmartRecruiters or Workday — detected automatically), e.g.
-          <code className="mx-1 rounded bg-slate-100 px-1">https://jobs.lever.co/cred</code>, or just a company name to queue it for auto-discovery.
-          You can paste hundreds at once.
-        </p>
-        <textarea className="input min-h-28 font-mono text-xs" value={importText} onChange={(e) => setImportText(e.target.value)} placeholder={"Razorpay\nhttps://boards.greenhouse.io/phonepe\nAdobe University, https://adobe.wd5.myworkdayjobs.com/external_university"} />
-        <div className="flex items-center gap-3">
-          <button className="btn-primary" disabled={!importText.trim()} onClick={doImport}>Add</button>
-          {importMsg && <span className="text-sm text-emerald-700">{importMsg}</span>}
-        </div>
+        <section className="card lg:sticky lg:top-6">
+          <div className="panel-head"><h2 className="h2">Add companies</h2></div>
+          <div className="space-y-3 p-5">
+            <p className="text-[13px] leading-relaxed text-muted">
+              One per line, hundreds at once if you like. Paste a careers link (Greenhouse, Lever, Ashby, SmartRecruiters and Workday are recognised), or just a company name to have the radar look for its board.
+            </p>
+            <textarea className="textarea min-h-36 font-mono !text-[12.5px] leading-relaxed" value={importText} onChange={(e) => setImportText(e.target.value)} placeholder={"Razorpay\nhttps://jobs.lever.co/cred\nhttps://adobe.wd5.myworkdayjobs.com/external_university"} />
+            <div className="flex items-center gap-3">
+              <button className="btn-primary" disabled={!importText.trim()} onClick={doImport}><Icon name="plus" className="h-4 w-4" />Add to the radar</button>
+            </div>
+            {importMsg && <p className="text-[13px] text-emerald-700">{importMsg}</p>}
+          </div>
+        </section>
       </div>
     </div>
   );
+}
+
+function Status({ c }: { c: Company }) {
+  const [label, cls, title] = c.ats === "unsupported" ? ["No public feed", "border-amber-100 bg-amber-50 text-amber-800", c.last_error]
+    : c.tier === "disabled" ? ["Off", "border-line bg-sunk text-muted", null]
+    : c.consecutive_failures > 0 ? [`Failing, ${c.consecutive_failures}×`, "border-red-100 bg-red-50 text-red-700", c.last_error]
+    : c.last_ok_at ? ["Healthy", "border-emerald-100 bg-emerald-50 text-emerald-700", null] : ["Waiting", "border-line bg-sunk text-muted", null];
+  return <span className={`chip ${cls}`} title={title || undefined}>{label}</span>;
 }

@@ -8,7 +8,7 @@
 import "./env";
 import { getDb } from "@/lib/db";
 import { seedFromFile } from "@/lib/seed";
-import { livenessSweep, type CompanyRow, onceEvery } from "@/lib/radar";
+import { backfillDetails, livenessSweep, type CompanyRow, onceEvery } from "@/lib/radar";
 import { runCheck, inflight, hostLoad, hostOf, lastSuccessfulCheck } from "./check";
 import { ADAPTERS } from "@/lib/adapters";
 import { sendMessage, telegramConfigured } from "@/lib/telegram";
@@ -76,6 +76,7 @@ async function main() {
   every(2_000, schedulerTick, "scheduler");
   every(60_000, heartbeat, "heartbeat");
   every(20_000, runFitQueue, "fit");
+  every(300_000, () => backfillDetails(10), "details");
   every(60_000, alertSweeper, "alert-sweeper");
   every(120_000, runDiscoveryTick, "discovery");
   every(15 * 60_000, runReminders, "reminders");

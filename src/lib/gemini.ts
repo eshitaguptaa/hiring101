@@ -145,7 +145,9 @@ export type FitOutput = {
   reason: string;
 };
 
-export function buildFitPrompt(profileSummary: string, jobs: FitInput[]): string {
+export type FitLimits = { batchYear: number; maxYears: number };
+
+export function buildFitPrompt(profileSummary: string, jobs: FitInput[], lim: FitLimits = { batchYear: 2027, maxYears: 1 }): string {
   const blocks = jobs
     .map((j) => `### JOB ${j.id}\nCompany: ${j.company}\nTitle: ${j.title}\nLocation: ${j.locations.join("; ")}\n${j.description.slice(0, 3500)}`)
     .join("\n\n");
@@ -155,8 +157,8 @@ CANDIDATE:
 ${profileSummary}
 
 For EACH job below return one object. Be strict and literal: only use what the posting says.
-- fit: 0-100, how well the candidate fits (skills overlap, seniority, eligibility). A role needing 2+ years must score below 40.
-- fresher_ok: true only if a 2027 graduate with internships (no full-time experience) can realistically apply.
+- fit: 0-100, how well the candidate fits (skills overlap, seniority, eligibility). A role needing more than ${lim.maxYears} full-time ${lim.maxYears === 1 ? "year" : "years"} must score below 40. If the posting is short or vague, score on what it does say.
+- fresher_ok: false ONLY if the posting asks for more than ${lim.maxYears} full-time ${lim.maxYears === 1 ? "year" : "years"} of experience, is clearly a senior/lead role, or explicitly excludes freshers or ${lim.batchYear} graduates. If it simply doesn't mention experience or eligibility, return true. Never return false just because details are missing.
 - min_years: minimum full-time years required (number) or null if not stated.
 - batch_years: graduation years explicitly accepted, [] if not stated.
 - must_have_skills: up to 10 concrete required skills/tools as short keywords (e.g. "Java", "REST APIs", "SQL", "Kubernetes").
@@ -169,9 +171,9 @@ Return ONLY a JSON array: [{"id":number,"fit":number,"fresher_ok":boolean,"min_y
 ${blocks}`;
 }
 
-export async function scoreFitBatch(profileSummary: string, jobs: FitInput[]): Promise<FitOutput[]> {
+export async function scoreFitBatch(profileSummary: string, jobs: FitInput[], lim?: FitLimits): Promise<FitOutput[]> {
   if (!jobs.length) return [];
-  const out = await generateJson<FitOutput[] | { jobs: FitOutput[] }>("fit", buildFitPrompt(profileSummary, jobs), { maxOutputTokens: 600 * jobs.length + 500 });
+  const out = await generateJson<FitOutput[] | { jobs: FitOutput[] }>("fit", buildFitPrompt(profileSummary, jobs, lim), { maxOutputTokens: 600 * jobs.length + 500 });
   const arr = Array.isArray(out) ? out : out.jobs || [];
   return arr
     .filter((o) => o && typeof o.id === "number")

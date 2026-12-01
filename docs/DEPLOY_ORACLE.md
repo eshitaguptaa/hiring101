@@ -47,7 +47,8 @@ cp .env.example .env
 nano .env
 ```
 Fill in:
-- `APP_PASSWORD`: a long password for the web app.
+- `DASHBOARD_USER` and `DASHBOARD_PASSWORD_HASH`: the app has no login page, so Caddy asks for a username and password (your browser's own prompt). Pick a username, then make the hash with
+  `docker run --rm caddy:2 caddy hash-password --plaintext 'a-long-password'` and paste the line it prints. In `.env`, write every `$` in the hash as `$$`.
 - `DOMAIN` and `APP_URL`: the easiest free HTTPS is **sslip.io**. If your IP is `129.154.10.20`, use `DOMAIN=129-154-10-20.sslip.io` and `APP_URL=https://129-154-10-20.sslip.io`. You can also point a subdomain you own at the VM's IP (an A record) and use that instead.
 - `TELEGRAM_BOT_TOKEN`: in Telegram, message **@BotFather** → `/newbot` → copy the token.
 - `GEMINI_API_KEY`: from **aistudio.google.com/apikey**.

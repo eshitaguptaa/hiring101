@@ -154,3 +154,28 @@ describe("real-world phrasing found in live postings", () => {
     expect(evaluateJob({ title: "Software Engineer", locations: ["Hyderabad, TS, IN"], description: "Bachelor's Degree AND 4+ years technical engineering experience", postedAt: Date.now() }, P2).pass).toBe(false);
   });
 });
+
+describe("experience limit from Settings", () => {
+  const job = (years: number) => ({ title: "Software Engineer", locations: ["Pune, India"], description: `Requires ${years}+ years of experience in Java.`, postedAt: Date.now() });
+  it("defaults to 1 year: 1 is eligible, 2 is not", () => {
+    expect(evaluateJob(job(1), P).eligible).toBe("yes");
+    expect(evaluateJob(job(2), P).eligible).toBe("no");
+  });
+  it("a higher limit makes 2-year roles eligible and keeps them in your matches", () => {
+    const r = evaluateJob(job(2), { ...P, maxExperienceYears: 2 });
+    expect(r.eligible).toBe("yes");
+    expect(r.pass).toBe(true);
+    expect(r.dealbreakers.some((d) => d.kind === "experience")).toBe(false);
+    expect(evaluateJob(job(3), { ...P, maxExperienceYears: 2 }).dealbreakers.find((d) => d.kind === "experience")?.label).toBe("Needs 3+ yrs");
+  });
+  it("a limit of 0 keeps only roles for freshers", () => {
+    expect(evaluateJob(job(1), { ...P, maxExperienceYears: 0 }).eligible).toBe("no");
+    expect(evaluateJob({ ...job(0), description: "0 years of experience needed. Freshers welcome." }, { ...P, maxExperienceYears: 0 }).eligible).toBe("yes");
+  });
+  it("an old saved profile without the setting behaves like 1 year", () => {
+    const old = { ...P } as Partial<typeof P>;
+    delete old.maxExperienceYears;
+    expect(evaluateJob(job(2), old as typeof P).eligible).toBe("no");
+    expect(evaluateJob(job(1), old as typeof P).eligible).toBe("yes");
+  });
+});

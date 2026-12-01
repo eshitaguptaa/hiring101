@@ -6,11 +6,12 @@
 import "./env";
 import { getDb } from "@/lib/db";
 import { seedFromFile } from "@/lib/seed";
-import { livenessSweep, onceEvery, refreshLocalAts, type CompanyRow } from "@/lib/radar";
+import { backfillDetails, livenessSweep, onceEvery, refreshLocalAts, type CompanyRow } from "@/lib/radar";
 import { ADAPTERS } from "@/lib/adapters";
 import { sendMessage, telegramConfigured } from "@/lib/telegram";
 import { getSetting, setSetting } from "@/lib/settings";
 import { getResume } from "@/lib/resume";
+import { reevaluateOpenJobs, rulesChanged } from "@/lib/reevaluate";
 import { runCheck, hostLoad, hostOf, stats } from "./check";
 import { runFitQueue } from "./fit";
 import { processPendingUpdates } from "./bot";
@@ -57,6 +58,8 @@ export async function runOnce() {
   const db = getDb();
   seedFromFile();
   setSetting("radar_mode", "actions");
+  // Settings changed on your PC since the last run: re-apply them to the jobs already on the radar.
+  await step("rules", () => { if (rulesChanged()) summary(`settings changed: re-checked ${reevaluateOpenJobs()} open jobs`); });
 
   // Tell her if GitHub paused the timer for a long time (alerts in that gap arrive now, late).
   const lastRun = getSetting<number>("last_run_at", 0);
@@ -81,6 +84,7 @@ export async function runOnce() {
   await step("liveness", async () => { const { closed } = await livenessSweep({ maxMs: Math.max(5_000, Math.min(60_000, deadline - Date.now())) }); if (closed.length) { await announceClosed(closed); stats.closed += closed.length; } });
   await step("alert-sweeper", alertSweeper);
   // Fit scores: a few batches per run (each batch is one Gemini call for up to 8 jobs).
+  if (Date.now() < deadline) await step("details", async () => { const n = await backfillDetails(15); if (n) summary(`filled in ${n} missing job descriptions`); });
   for (let i = 0; i < 4 && Date.now() < deadline; i++) await step("fit", runFitQueue);
   await step("reminders", runReminders);
   for (let i = 0; i < 3 && Date.now() < deadline; i++) await step("discovery", runDiscoveryTick);

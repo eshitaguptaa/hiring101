@@ -20,7 +20,7 @@ export function formatJobAlert(j: JobRow, opts: { scoring?: boolean } = {}): { t
 
   const badges: string[] = [];
   if (j.batch_years.length) badges.push(`Batch ${j.batch_years.join("/")} ${j.dealbreakers.some((d) => d.kind === "batch") ? "✗" : "✓"}`);
-  if (j.exp_min != null) badges.push(j.exp_min <= 1 ? `${j.exp_min}–1 yrs ✓` : `Needs ${j.exp_min}+ yrs ✗`);
+  if (j.exp_min != null) badges.push(j.dealbreakers.some((d) => d.kind === "experience") ? `Needs ${j.exp_min}+ yrs ✗` : `${j.exp_min}+ yrs ✓`);
   else if (j.is_newgrad) badges.push("Fresher ✓");
   if (j.fit_score != null) badges.push(`Fit ${j.fit_score}/100`);
   else if (opts.scoring) badges.push("Fit scoring…");

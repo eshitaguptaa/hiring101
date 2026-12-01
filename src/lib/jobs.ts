@@ -73,7 +73,46 @@ export type FeedFilters = {
   view?: "matches" | "all" | "dismissed" | "closed";
   hours?: number;
   limit?: number;
+  /** "yes": only postings you're eligible for; "notno": hide the ones you're not */
+  eligible?: "yes" | "notno";
+  /** only postings asking for at most this many years (or not saying) */
+  maxExp?: number;
+  /** "red": dream matches; "good": dream and good matches */
+  priority?: "red" | "good";
+  newgrad?: boolean;
+  contacts?: boolean;
+  hideGhost?: boolean;
 };
+
+/** Reads feed filters from URL search params (the Radar page and /api/radar). */
+export function filtersFromParams(u: URLSearchParams): FeedFilters {
+  const num = (k: string) => (u.get(k) ? Number(u.get(k)) : undefined);
+  const view = u.get("view");
+  return {
+    view: view === "all" || view === "dismissed" || view === "closed" ? view : "matches",
+    q: u.get("q") || undefined, company: u.get("company") || undefined, city: u.get("city") || undefined,
+    minFit: num("minFit"), hours: num("hours"), maxExp: num("maxExp"),
+    eligible: u.get("eligible") === "yes" ? "yes" : u.get("eligible") === "notno" ? "notno" : undefined,
+    priority: u.get("priority") === "red" ? "red" : u.get("priority") === "good" ? "good" : undefined,
+    newgrad: u.get("newgrad") === "1", contacts: u.get("contacts") === "1", hideGhost: u.get("hideGhost") === "1",
+  };
+}
+
+/** The first part of a location ("Bengaluru, Karnataka, IND" → "Bengaluru"), used for the city filter options. */
+export const cityOf = (loc: string) => loc.split(/[,(|/]/)[0].trim();
+
+/** Which companies and cities appear under the current filters (ignoring the company and city choices themselves). */
+export function feedFacets(f: FeedFilters): { companies: [string, number][]; cities: [string, number][] } {
+  const rows = listFeed({ ...f, company: undefined, city: undefined, limit: 2000 });
+  const co = new Map<string, number>();
+  const ci = new Map<string, number>();
+  for (const j of rows) {
+    co.set(j.company, (co.get(j.company) || 0) + 1);
+    for (const c of new Set(j.locations.map(cityOf).filter(Boolean))) ci.set(c, (ci.get(c) || 0) + 1);
+  }
+  const sort = (m: Map<string, number>) => [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  return { companies: sort(co), cities: sort(ci) };
+}
 
 export function listFeed(f: FeedFilters = {}): JobRow[] {
   const view = f.view || "matches";
@@ -84,9 +123,17 @@ export function listFeed(f: FeedFilters = {}): JobRow[] {
   if (view === "all") where.push("j.is_india = 1", "j.status != 'dismissed'");
   if (view === "dismissed") where.push("j.status = 'dismissed'");
   if (f.q) { where.push("(j.title LIKE ? OR j.team LIKE ?)"); params.push(`%${f.q}%`, `%${f.q}%`); }
-  if (f.company) { where.push("c.name LIKE ?"); params.push(`%${f.company}%`); }
+  if (f.company) { where.push("c.name = ?"); params.push(f.company); }
   if (f.city) { where.push("j.locations LIKE ?"); params.push(`%${f.city}%`); }
   if (f.minFit) { where.push("(j.fit_score IS NULL OR j.fit_score >= ?)"); params.push(f.minFit); }
+  if (f.eligible === "yes") where.push("j.eligible = 'yes'");
+  if (f.eligible === "notno") where.push("j.eligible != 'no'");
+  if (f.maxExp != null && Number.isFinite(f.maxExp)) { where.push("(j.exp_min IS NULL OR j.exp_min <= ?)"); params.push(f.maxExp); }
+  if (f.priority === "red") where.push("j.priority = 'red'");
+  if (f.priority === "good") where.push("j.priority IN ('red', 'yellow')");
+  if (f.newgrad) where.push("j.is_newgrad = 1");
+  if (f.contacts) where.push("c.is_contact = 1");
+  if (f.hideGhost) where.push("j.is_ghost = 0");
   // Default window: last 30 days (boards that only show newest-first never "close" old jobs)
   if (view === "closed") { if (f.hours) { where.push("j.closed_at >= ?"); params.push(Date.now() - f.hours * 3600_000); } }
   else {

@@ -2,8 +2,8 @@ import { getDb } from "@/lib/db";
 import { QuotaError, geminiConfigured, quotaLeft, scoreFitBatch, type FitInput } from "@/lib/gemini";
 import { getJob } from "@/lib/jobs";
 import { profileSummary, refreshLocalAts } from "@/lib/radar";
-import { computePriority, type Dealbreaker } from "@/lib/rules";
-import { getAlertSettings } from "@/lib/settings";
+import { computePriority, experienceLabel, maxExperience, type Dealbreaker } from "@/lib/rules";
+import { getAlertSettings, getProfile } from "@/lib/settings";
 import { editMessage } from "@/lib/telegram";
 import { formatJobAlert } from "@/lib/alerts";
 import { log } from "./log";
@@ -39,7 +39,8 @@ async function fitOnce() {
 
   let results;
   try {
-    results = await scoreFitBatch(profileSummary(), inputs);
+    const pr = getProfile();
+    results = await scoreFitBatch(profileSummary(), inputs, { batchYear: pr.batchYear, maxYears: maxExperience(pr) });
   } catch (e) {
     if (e instanceof QuotaError) {
       pausedUntil = Date.now() + 10 * 60_000;
@@ -47,11 +48,21 @@ async function fitOnce() {
       db.prepare(`UPDATE jobs SET score_attempts = score_attempts - 1 WHERE id IN (${rows.map(() => "?").join(",")})`).run(...rows.map((r) => r.id));
     } else {
       log(`fit scoring failed: ${(e as Error).message}`);
+      // After 3 failed tries stop the alert saying "Fit scoring…" forever; it is retried later (see prune.ts).
+      for (const j of jobs) {
+        const fresh = getJob(j.id);
+        const tries = (db.prepare("SELECT score_attempts n FROM jobs WHERE id = ?").get(j.id) as { n: number }).n;
+        if (fresh?.alert_msg_id && tries >= 3) {
+          const { text, keyboard } = formatJobAlert(fresh);
+          await editMessage(fresh.alert_msg_id, text, keyboard).catch(() => {});
+        }
+      }
     }
     return;
   }
 
   const alerts = getAlertSettings();
+  const maxYears = maxExperience(getProfile());
   for (const r of results) {
     const job = jobs.find((j) => j.id === r.id);
     if (!job) continue;
@@ -59,11 +70,13 @@ async function fitOnce() {
     let eligible = job.eligible;
     let expMin = job.exp_min;
     if (expMin == null && r.min_years != null) expMin = r.min_years;
-    if (expMin != null && expMin >= 2 && !dealbreakers.some((d) => d.kind === "experience")) {
-      dealbreakers.push({ kind: "experience", label: `Needs ${expMin}+ yrs`, blocking: true });
+    if (expMin != null && expMin > maxYears && !dealbreakers.some((d) => d.kind === "experience")) {
+      dealbreakers.push({ kind: "experience", label: experienceLabel(expMin), blocking: true });
       eligible = "no";
     }
-    if (!r.fresher_ok && eligible !== "yes") eligible = "no";
+    // Gemini's "not for freshers" only counts when there was a real posting to read; a missing description means "unknown".
+    const hasText = (job.description || "").trim().length >= 300;
+    if (!r.fresher_ok && eligible !== "yes" && hasText) eligible = "no";
     const batchYears = job.batch_years.length ? job.batch_years : r.batch_years;
     const must = r.must_have_skills.length ? r.must_have_skills : job.must_skills || [];
     const nice = r.nice_to_have_skills.length ? r.nice_to_have_skills : job.nice_skills || [];

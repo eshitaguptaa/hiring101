@@ -226,6 +226,45 @@ function insertJob(c: CompanyRow, j: RawJob, profile: Profile, baseline: boolean
   return id;
 }
 
+/**
+ * Fetches the full posting for matched jobs that were stored without one (older postings on a company's first scan,
+ * or a details request that failed). Then re-checks eligibility and queues a fresh fit score, so a job is never
+ * judged on an empty description and its Apply button gets the board's real link.
+ */
+export async function backfillDetails(limit = 15): Promise<number> {
+  const db = getDb();
+  const profile = getProfile();
+  const alerts = getAlertSettings();
+  const rows = db.prepare(`SELECT j.id, j.ext_id, j.title, j.locations, j.url, j.apply_url, j.posted_at, j.exp_min, c.* , j.id AS job_id
+      FROM jobs j JOIN companies c ON c.id = j.company_id
+      WHERE j.rule_pass = 1 AND j.closed_at IS NULL AND j.duplicate_of IS NULL AND j.status != 'dismissed' AND j.is_india = 1
+        AND COALESCE(LENGTH(j.description), 0) < 40 AND COALESCE(j.posted_at, j.detected_at) >= ?
+      ORDER BY c.is_contact DESC, j.detected_at DESC LIMIT ?`).all(Date.now() - 45 * 86400_000, limit) as (CompanyRow & { job_id: number; ext_id: string; title: string; locations: string; url: string; apply_url: string | null; posted_at: number | null })[];
+  let filled = 0;
+  for (const r of rows) {
+    const adapter = getAdapter(r.ats);
+    if (!adapter?.fetchDetail) continue;
+    const raw: RawJob = { extId: r.ext_id, title: r.title, locations: parseJson(r.locations, []), url: r.url, applyUrl: r.apply_url || undefined, postedAt: r.posted_at };
+    let extra: Partial<RawJob>;
+    try { extra = await adapter.fetchDetail(toRef(r), raw); } catch { continue; }
+    const description = (extra.description || "").slice(0, 20000);
+    if (description.length < 40) continue;
+    const e = evaluateJob({ title: r.title, locations: raw.locations, description, postedAt: r.posted_at }, profile);
+    const local = skillsFromJd(description);
+    const priority = computePriority({ isContact: !!r.is_contact, isNewGrad: e.isNewGrad, fit: null, eligible: e.eligible }, alerts);
+    db.prepare(`UPDATE jobs SET description = ?, url = COALESCE(?, url), apply_url = COALESCE(?, apply_url), team = COALESCE(team, ?),
+        rule_pass = ?, rule_reasons = ?, exp_min = ?, batch_years = ?, eligible = ?, dealbreakers = ?, is_newgrad = ?, is_ghost = ?, priority = ?,
+        must_skills = ?, nice_skills = ?, fit_score = NULL, fit_reason = NULL, scored_at = NULL, score_attempts = 0 WHERE id = ?`).run(
+      description, extra.url || null, extra.applyUrl || null, extra.team || null,
+      e.pass ? 1 : 0, JSON.stringify(e.reasons), e.expMin, JSON.stringify(e.batchYears), e.eligible, JSON.stringify(e.dealbreakers),
+      e.isNewGrad ? 1 : 0, e.isGhost ? 1 : 0, priority,
+      local.must.length ? JSON.stringify(local.must) : null, local.nice.length ? JSON.stringify(local.nice) : null, r.job_id);
+    if (e.pass) refreshLocalAts(r.job_id);
+    filled++;
+  }
+  return filled;
+}
+
 /** Recomputes the ATS score for a job against the stored resume (no AI needed). */
 export function refreshLocalAts(jobId: number) {
   const resume = getResume();

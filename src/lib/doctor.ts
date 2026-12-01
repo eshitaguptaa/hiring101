@@ -155,8 +155,6 @@ export async function runDoctor(opts: { sendTelegram?: boolean; callGemini?: boo
   } else {
     add({ area: "Watchdog", name: "healthchecks.io", status: "warn", detail: "HEALTHCHECK_URL not set — nobody tells you if the Radar stops" });
   }
-  add({ area: "Security", name: "Password", status: process.env.APP_PASSWORD ? "pass" : "warn",
-    detail: process.env.APP_PASSWORD ? "APP_PASSWORD set" : "APP_PASSWORD not set — fine on your laptop, required on a server" });
 
   return out;
 }

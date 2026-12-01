@@ -182,6 +182,11 @@ function migrate(db: Database.Database) {
     const have = new Set((db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));
     for (const [col, def] of Object.entries(cols)) if (!have.has(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
   }
+  // Earlier versions guessed SmartRecruiters apply links from the job number; those pages only show an error.
+  // Clearing them makes "Apply" open the job page instead (its own button works), until the details give the real link.
+  const guessed = db.prepare("SELECT id, apply_url FROM jobs WHERE apply_url LIKE 'https://jobs.smartrecruiters.com/oneclick-ui/%'").all() as { id: number; apply_url: string }[];
+  const clear = db.prepare("UPDATE jobs SET apply_url = NULL WHERE id = ?");
+  for (const g of guessed) if (/\/publication\/\d+$/.test(g.apply_url)) clear.run(g.id);
   // Change stamps kept by the database itself, so every code path (web, worker, Telegram buttons) is covered.
   const NOW = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
   db.exec(`

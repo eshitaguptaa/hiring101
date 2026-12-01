@@ -5,7 +5,6 @@ import { beforeAll, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { NextRequest } from "next/server";
 import { mockFetch } from "./helpers";
 
 process.env.DATABASE_PATH = path.join(os.tmpdir(), `h101-api-${Date.now()}.db`);
@@ -158,33 +157,5 @@ describe("sources", () => {
     await PATCH(json("", "PATCH", { is_contact: true, contact_name: "Priya", muted: true, checkNow: true }), ctx(c.id));
     expect(getDb().prepare("SELECT is_contact, contact_name, muted, next_check_at FROM companies WHERE id = ?").get(c.id))
       .toEqual({ is_contact: 1, contact_name: "Priya", muted: 1, next_check_at: 0 });
-  });
-});
-
-describe("security", () => {
-  it("password gate: pages redirect, APIs 401, health stays public, login sets a cookie, brute force is throttled", async () => {
-    process.env.APP_PASSWORD = "correct horse";
-    const { proxy } = await import("../src/proxy");
-    const page = await proxy(new NextRequest("http://localhost/pipeline"));
-    expect(page.status).toBe(307);
-    expect(page.headers.get("location")).toContain("/login?next=%2Fpipeline");
-    expect((await proxy(new NextRequest("http://localhost/api/radar"))).status).toBe(401);
-
-    const { POST: login } = await import("../src/app/api/login/route");
-    const wrong = await login(new Request("http://localhost/api/login", { method: "POST", headers: { "x-forwarded-for": "1.2.3.4" }, body: JSON.stringify({ password: "nope" }) }));
-    expect(wrong.status).toBe(401);
-    const ok = await login(new Request("http://localhost/api/login", { method: "POST", body: JSON.stringify({ password: "correct horse" }) }));
-    expect(ok.status).toBe(200);
-    const cookie = ok.headers.get("set-cookie")!;
-    expect(cookie).toMatch(/h101_session=[0-9a-f]{64}; .*HttpOnly/i);
-    const authed = await proxy(new NextRequest("http://localhost/api/radar", { headers: { cookie: cookie.split(";")[0] } }));
-    expect(authed.status).toBe(200);
-    const forged = await proxy(new NextRequest("http://localhost/api/radar", { headers: { cookie: "h101_session=deadbeef" } }));
-    expect(forged.status).toBe(401);
-
-    for (let i = 0; i < 8; i++) await login(new Request("http://localhost/api/login", { method: "POST", headers: { "x-forwarded-for": "9.9.9.9" }, body: JSON.stringify({ password: "x" }) }));
-    const locked = await login(new Request("http://localhost/api/login", { method: "POST", headers: { "x-forwarded-for": "9.9.9.9" }, body: JSON.stringify({ password: "correct horse" }) }));
-    expect(locked.status).toBe(429);
-    delete process.env.APP_PASSWORD;
   });
 });

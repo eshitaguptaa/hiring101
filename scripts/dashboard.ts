@@ -4,6 +4,7 @@
  */
 import "../src/worker/env";
 import fs from "node:fs";
+import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { syncOnce } from "./sync";
 
@@ -15,15 +16,27 @@ async function safeSync(label: string) {
   catch (e) { console.error(`✘ ${label} failed: ${(e as Error).message}`); }
 }
 
+/** Rebuild when there is no build yet, or any source file is newer than it (e.g. after an update). */
+function needsBuild(): boolean {
+  if (!fs.existsSync(".next/BUILD_ID")) return true;
+  const built = fs.statSync(".next/BUILD_ID").mtimeMs;
+  const newer = (p: string): boolean => {
+    const st = fs.statSync(p);
+    if (st.isDirectory()) return fs.readdirSync(p).some((f) => newer(path.join(p, f)));
+    return st.mtimeMs > built;
+  };
+  return ["src", "next.config.ts", "package.json"].some((p) => fs.existsSync(p) && newer(p));
+}
+
 async function main() {
   console.log("Downloading the radar's latest data…");
   await safeSync("Synced");
-  if (!fs.existsSync(".next/BUILD_ID")) {
-    console.log("First start: building the app (about a minute)…");
+  if (needsBuild()) {
+    console.log(fs.existsSync(".next/BUILD_ID") ? "The app changed since the last build: rebuilding (about a minute)…" : "First start: building the app (about a minute)…");
     const b = spawnSync(npx, ["next", "build"], { stdio: "inherit", shell: process.platform === "win32" });
     if (b.status !== 0) process.exit(1);
   }
-  const web = spawn(npx, ["next", "start", "-p", PORT], { stdio: "inherit", shell: process.platform === "win32" });
+  const web = spawn(npx, ["next", "start", "-p", PORT, "-H", "127.0.0.1"], { stdio: "inherit", shell: process.platform === "win32" });
   console.log(`\nHiring101 is open at http://localhost:${PORT}  (Ctrl+C to close — your edits are synced first)\n`);
   const timer = setInterval(() => void safeSync("Synced"), 5 * 60_000);
   let closing = false;

@@ -7,6 +7,7 @@ export type Profile = {
   cgpa: number | null;          // out of 10
   percentage: number | null;    // aggregate %, if you know it
   hasActiveBacklogs: boolean;
+  maxExperienceYears: number;   // postings asking for up to this many years still count as eligible
   acceptBond: boolean;
   includeInternships: boolean;
   cities: string[];             // preferred cities (empty = any city in India)
@@ -29,6 +30,7 @@ export const DEFAULT_PROFILE: Profile = {
   cgpa: null,
   percentage: null,
   hasActiveBacklogs: false,
+  maxExperienceYears: 1,
   acceptBond: true,
   includeInternships: false,
   cities: [],

@@ -1,6 +1,11 @@
 # DOMAIN comes from .env. Use your own subdomain or <your-ip-with-dashes>.sslip.io
 # (e.g. 129-154-10-20.sslip.io) and Caddy gets a free HTTPS certificate automatically.
+# The app itself has no login page, so on a server Caddy asks for a password (the browser's own prompt).
 {$DOMAIN} {
 	encode zstd gzip
+	@private not path /api/health
+	basic_auth @private {
+		{$DASHBOARD_USER} {$DASHBOARD_PASSWORD_HASH}
+	}
 	reverse_proxy web:3000
 }
