@@ -46,13 +46,21 @@ const UA = "Hiring101-JobRadar/1.0 (personal job alerts; low frequency)";
 
 export async function httpJson<T>(url: string, init: RequestInit = {}, timeoutMs = 20000): Promise<T> {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs + 25_000); // room for one rate-limit wait
   try {
     const res = await fetch(url, {
       ...init,
       signal: ctrl.signal,
       headers: { "User-Agent": UA, Accept: "application/json", ...(init.headers || {}) },
     });
+    if (res.status === 429) {
+      // Rate-limited: honour Retry-After (max 20 s) and try once more before giving up.
+      const wait = Math.min(20, Math.max(2, Number(res.headers.get("retry-after")) || 6)) * 1000;
+      await new Promise((r) => setTimeout(r, wait));
+      const again = await fetch(url, { ...init, signal: ctrl.signal, headers: { "User-Agent": UA, Accept: "application/json", ...(init.headers || {}) } });
+      if (!again.ok) throw new HttpError(again.status, `HTTP ${again.status} for ${url.slice(0, 120)}`);
+      return (await again.json()) as T;
+    }
     if (!res.ok) throw new HttpError(res.status, `HTTP ${res.status} for ${url.slice(0, 120)}`);
     return (await res.json()) as T;
   } catch (e) {

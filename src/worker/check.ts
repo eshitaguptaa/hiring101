@@ -14,7 +14,9 @@ let lastOk = Date.now();
 export const lastSuccessfulCheck = () => lastOk;
 export const stats = { checked: 0, ok: 0, failed: 0, newJobs: 0, alerts: 0, closed: 0 };
 
+/** Which "door" a board is behind. All Workday boards share one limit (they throttle by your address, not by company). */
 export function hostOf(c: CompanyRow): string {
+  if (c.ats === "workday") return "workday";
   try {
     return ADAPTERS[c.ats].host({ id: c.id, name: c.name, ats: c.ats, slug: c.slug, config: JSON.parse(c.config) });
   } catch {

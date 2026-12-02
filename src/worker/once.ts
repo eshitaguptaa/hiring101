@@ -41,10 +41,12 @@ async function checkAllDue(deadline: number) {
   const queue = due.filter((c) => ADAPTERS[c.ats]);
   const running = new Set<Promise<void>>();
   while (queue.length && Date.now() < deadline) {
-    const i = queue.findIndex((c) => (hostLoad.get(hostOf(c)) || 0) < PER_HOST);
+    const i = queue.findIndex((c) => (hostLoad.get(hostOf(c)) || 0) < (hostOf(c) === "workday" ? 1 : PER_HOST));
     if (running.size >= CONCURRENCY || i < 0) { await Promise.race(running); continue; }
     const [c] = queue.splice(i, 1);
-    const p: Promise<void> = runCheck(c, { scoreNow: false }).catch(() => {}).finally(() => running.delete(p));
+    const p: Promise<void> = runCheck(c, { scoreNow: false }).catch(() => {})
+      .then(() => (c.ats === "workday" ? new Promise<void>((r) => setTimeout(r, 2500)) : undefined)) // be gentle with Workday
+      .finally(() => running.delete(p));
     running.add(p);
   }
   await Promise.all(running);
