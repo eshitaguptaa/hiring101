@@ -4,7 +4,9 @@ name: Radar
 
 on:
   schedule:
-    - cron: "7,22,37,52 * * * *"   # GitHub may start runs a few minutes late at busy times
+    # Every 15 minutes, but NOT on :00/:15/:30/:45 — GitHub drops or delays timers at those busy minutes (a new
+    # repository's first timers especially). The off-peak minutes are started far more reliably.
+    - cron: "7,22,37,52 * * * *"
   workflow_dispatch: {}        # "Run workflow" button in the Actions tab
 
 concurrency:
@@ -13,11 +15,12 @@ concurrency:
 
 permissions:
   contents: read
+  actions: write               # lets a finished run start the next one (see the last step)
 
 jobs:
   radar:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 70
     env:
       QUIET_LOGS: "1"
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -68,3 +71,15 @@ jobs:
 
       - name: Radar run
         run: npm run radar:once
+
+      # GitHub's own timer sometimes never starts in new repositories. So every run also starts the next one itself:
+      # ~10 minutes after a good run, ~50 minutes after a failed one (so a broken setup can't flood you with emails).
+      # The timer above stays as a second way to start it. To stop the chain, add a repository variable RADAR_CHAIN = off.
+      - name: Start the next run
+        if: always() && vars.RADAR_CHAIN != 'off'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_OK: ${{ job.status == 'success' }}
+        run: |
+          if [ "$RUN_OK" = "true" ]; then sleep 600; else sleep 3000; fi
+          gh workflow run radar.yml --repo "$GITHUB_REPOSITORY" --ref main
