@@ -4,7 +4,7 @@ name: Radar
 
 on:
   schedule:
-    - cron: "*/15 * * * *"   # GitHub may start runs a few minutes late at busy times
+    - cron: "7,22,37,52 * * * *"   # GitHub may start runs a few minutes late at busy times
   workflow_dispatch: {}        # "Run workflow" button in the Actions tab
 
 concurrency:
