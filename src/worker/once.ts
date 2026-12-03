@@ -8,6 +8,7 @@ import { getDb } from "@/lib/db";
 import { seedFromFile } from "@/lib/seed";
 import { backfillDetails, livenessSweep, onceEvery, refreshLocalAts, type CompanyRow } from "@/lib/radar";
 import { ADAPTERS } from "@/lib/adapters";
+import { doorCooldownLeft } from "@/lib/adapters/types";
 import { sendMessage, telegramConfigured } from "@/lib/telegram";
 import { getSetting, setSetting } from "@/lib/settings";
 import { getResume } from "@/lib/resume";
@@ -41,6 +42,9 @@ async function checkAllDue(deadline: number) {
   const queue = due.filter((c) => ADAPTERS[c.ats]);
   const running = new Set<Promise<void>>();
   while (queue.length && Date.now() < deadline) {
+    // Workday answered 429: leave its boards for the next run instead of failing each one against the block.
+    if (doorCooldownLeft("workday") > 0) for (let k = queue.length - 1; k >= 0; k--) if (queue[k].ats === "workday") queue.splice(k, 1);
+    if (!queue.length) break;
     const i = queue.findIndex((c) => (hostLoad.get(hostOf(c)) || 0) < (hostOf(c) === "workday" ? 1 : PER_HOST));
     if (running.size >= CONCURRENCY || i < 0) { await Promise.race(running); continue; }
     const [c] = queue.splice(i, 1);

@@ -11,6 +11,7 @@ import { seedFromFile } from "@/lib/seed";
 import { backfillDetails, livenessSweep, type CompanyRow, onceEvery } from "@/lib/radar";
 import { runCheck, inflight, hostLoad, hostOf, lastSuccessfulCheck } from "./check";
 import { ADAPTERS } from "@/lib/adapters";
+import { doorCooldownLeft } from "@/lib/adapters/types";
 import { sendMessage, telegramConfigured } from "@/lib/telegram";
 import { geminiConfigured } from "@/lib/gemini";
 import { setSetting } from "@/lib/settings";
@@ -37,6 +38,7 @@ function schedulerTick() {
   for (const c of due) {
     if (started >= free) break;
     if (inflight.has(c.id) || !ADAPTERS[c.ats]) continue;
+    if (c.ats === "workday" && doorCooldownLeft("workday") > 0) continue; // Workday rate-limited us: wait out the cooldown
     const host = hostOf(c);
     if ((hostLoad.get(host) || 0) >= PER_HOST) continue;
     started++;
