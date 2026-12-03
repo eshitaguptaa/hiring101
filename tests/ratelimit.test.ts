@@ -41,3 +41,15 @@ describe("rate-limit doors", () => {
     expect(times[2] - times[0]).toBeGreaterThanOrEqual(220);
   });
 });
+
+
+describe("workday request budget", () => {
+  it("Workday boards get a slower cadence floor; other boards keep theirs", async () => {
+    const { cadenceMs } = await import("../src/lib/radar");
+    const base = { is_contact: 0, tier: "normal", last_fresher_post_at: null };
+    expect(cadenceMs({ ...base, ats: "workday" })).toBe(1800_000);
+    expect(cadenceMs({ ...base, is_contact: 1, ats: "workday" })).toBe(900_000);
+    expect(cadenceMs({ ...base, ats: "greenhouse" })).toBe(300_000);
+    expect(cadenceMs({ ...base, is_contact: 1, ats: "greenhouse" })).toBe(60_000);
+  });
+});

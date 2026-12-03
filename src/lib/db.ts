@@ -174,7 +174,9 @@ function migrate(db: Database.Database) {
     applications: { oa_nudged: "INTEGER NOT NULL DEFAULT 0", ghost_nudged: "INTEGER NOT NULL DEFAULT 0", reminded_on: "TEXT" },
     jobs: { score_attempts: "INTEGER NOT NULL DEFAULT 0", miss_count: "INTEGER NOT NULL DEFAULT 0", closed_notified_at: "INTEGER", closed_reason: "TEXT", status_at: "INTEGER",
       // What Gemini read as the experience requirement (with the exact words it relied on), and when the full posting was loaded.
-      ai_exp_min: "REAL", ai_exp_quote: "TEXT", detail_at: "INTEGER" },
+      ai_exp_min: "REAL", ai_exp_quote: "TEXT", detail_at: "INTEGER",
+      // When the liveness sweep last asked the board about this job (any answer), so unanswerable jobs rotate to the back.
+      liveness_at: "INTEGER" },
     // Sync bookkeeping (see src/lib/sync.ts): lets the cloud radar and the dashboard on your PC merge their changes.
     companies: { user_at: "INTEGER", tier_user_at: "INTEGER" },
     settings: { updated_at: "INTEGER" },

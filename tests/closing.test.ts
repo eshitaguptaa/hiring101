@@ -341,3 +341,32 @@ describe("gap fixes 2", () => {
     expect(stripHtml("<b>Hi</b> a &lt; b")).toBe("Hi a < b");
   });
 });
+
+describe("Workday liveness budget", () => {
+  const DAY = 86400_000;
+  it("asks only a few Workday jobs per run, from one company, and rotates past jobs it couldn't get an answer for", async () => {
+    const { db, addCompany } = await setup();
+    const { resetHttpDoors } = await import("../src/lib/adapters/types");
+    resetHttpDoors();
+    db.prepare("UPDATE jobs SET closed_at = 1 WHERE closed_at IS NULL").run(); // isolate from earlier tests
+    const ins = db.prepare(`INSERT INTO jobs(company_id, ext_id, title, norm_title, url, locations, is_india, rule_pass, detected_at, last_seen_at, baseline) VALUES(?,?,?,?,?,?,1,1,?,?,1)`);
+    const ids: Record<string, number> = {};
+    for (const slug of ["rota", "rotb"]) {
+      addCompany({ name: slug, ats: "workday", slug, config: { host: `${slug}.example.com`, tenant: "t", site: "S" } } as never);
+      const c = db.prepare("SELECT id FROM companies WHERE slug = ?").get(slug) as { id: number };
+      ids[slug] = c.id;
+      for (let i = 0; i < 12; i++) ins.run(c.id, `/${slug}/${i}`, `Role ${slug} ${i}`, `role ${slug} ${i}`, "https://x", '["Pune, India"]', Date.now() - 3 * DAY, Date.now() - 3 * DAY - i);
+    }
+    const calls = mockFetch([[/.*/, () => ({ status: 500, body: {} })]]); // board can't answer: nothing closes, nothing marked seen
+    const { livenessSweep } = await import("../src/lib/radar");
+    await livenessSweep();
+    expect(calls.length).toBe(8);
+    expect(new Set(calls.map((c) => c.url.split("/")[2])).size).toBe(1); // one company per run
+    const first = new Set(calls.map((c) => c.url));
+    calls.length = 0;
+    await livenessSweep();
+    expect(calls.length).toBe(8);
+    expect(calls.some((c) => first.has(c.url))).toBe(false); // unanswered jobs went to the back of the line
+    db.prepare("UPDATE jobs SET closed_at = 1 WHERE company_id IN (?, ?)").run(ids.rota, ids.rotb);
+  });
+});

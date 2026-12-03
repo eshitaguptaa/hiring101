@@ -1,7 +1,7 @@
 import { getDb, parseJson } from "./db";
 import { DETAIL_ATS_LIST, getAdapter } from "./adapters";
 import type { CompanyRef, RawJob } from "./adapters/types";
-import { HttpError } from "./adapters/types";
+import { HttpError, doorCooldownLeft } from "./adapters/types";
 import { computePriority, evaluateJob, quickPrefilter } from "./rules";
 import { getAlertSettings, getProfile, getSetting, setSetting, type Profile } from "./settings";
 import { normalizeTitle } from "./text";
@@ -17,7 +17,14 @@ export type CompanyRow = {
 };
 
 const SEC = 1000;
-export function cadenceMs(c: Pick<CompanyRow, "is_contact" | "tier" | "last_fresher_post_at">, ref = Date.now()): number {
+export function cadenceMs(c: Pick<CompanyRow, "is_contact" | "tier" | "last_fresher_post_at"> & { ats?: string }, ref = Date.now()): number {
+  const base = baseCadenceMs(c, ref);
+  // Workday throttles by caller address across all its companies, so its boards get a slower floor:
+  // 15 min for contact companies, 30 min for the rest (one Radar run every 15 min either way).
+  if (c.ats === "workday") return Math.max(base, Number(c.is_contact ? process.env.CADENCE_WORKDAY_CONTACT_SEC || 900 : process.env.CADENCE_WORKDAY_SEC || 1800) * SEC);
+  return base;
+}
+function baseCadenceMs(c: Pick<CompanyRow, "is_contact" | "tier" | "last_fresher_post_at">, ref: number): number {
   if (c.tier === "nonindia") return Number(process.env.CADENCE_NONINDIA_SEC || 86400) * SEC;
   if (c.is_contact) return Number(process.env.CADENCE_CONTACT_SEC || 60) * SEC;
   if (c.last_fresher_post_at && ref - c.last_fresher_post_at < 30 * 86400_000) return Number(process.env.CADENCE_ACTIVE_SEC || 180) * SEC;
@@ -52,7 +59,7 @@ export async function checkCompany(c: CompanyRow, opts: { detailBudget?: number 
     const closed: number[] = [];
     const reopened: number[] = [];
     let newJobs = 0;
-    let detailBudget = opts.detailBudget ?? (baselineRun ? 40 : 25);
+    let detailBudget = opts.detailBudget ?? (c.ats === "workday" ? 5 : baselineRun ? 40 : 25); // Workday throttles hard; backfillDetails() fills the rest slowly
     const touch = db.prepare("UPDATE jobs SET last_seen_at = ? WHERE id = ?");
     const resetMiss = db.prepare("UPDATE jobs SET miss_count = 0 WHERE id = ?");
     const reopen = db.prepare("SELECT id FROM jobs WHERE company_id = ? AND ext_id = ?");
@@ -78,7 +85,9 @@ export async function checkCompany(c: CompanyRow, opts: { detailBudget?: number 
           const extra = await adapter.fetchDetail(ref, raw);
           job = { ...raw, ...Object.fromEntries(Object.entries(extra).filter(([, v]) => v != null && !(Array.isArray(v) && v.length === 0) && v !== "")) };
           detailAt = t0;
-        } catch { /* keep list data; rules still run on title/location; backfillDetails() tries again */ }
+        } catch (e) { // keep list data; rules still run on title/location; backfillDetails() tries again
+          if (e instanceof HttpError && e.status === 429) detailBudget = 0; // throttled: stop asking this board for more
+        }
       }
       const id = insertJob(c, job, profile, baselineRun, t0);
       if (id == null) continue;
@@ -117,7 +126,8 @@ export async function checkCompany(c: CompanyRow, opts: { detailBudget?: number 
   } catch (e) {
     const err = e as Error;
     const failures = c.consecutive_failures + 1;
-    const backoff = Math.min(cadenceMs(c) * 2 ** Math.min(failures, 6), 3600_000);
+    const throttled = err instanceof HttpError && err.status === 429; // shared-address throttling, not a broken board: retry soon, don't sit out an hour
+    const backoff = throttled ? Math.min(cadenceMs(c) * 2, 3600_000) : Math.min(cadenceMs(c) * 2 ** Math.min(failures, 6), 3600_000);
     let tier = c.tier;
     // discovered boards that keep 404-ing are gone; seeded/contact ones stay visible as "erroring"
     if (err instanceof HttpError && err.status === 404 && failures >= 5 && c.source === "discovered") tier = "disabled";
@@ -128,6 +138,8 @@ export async function checkCompany(c: CompanyRow, opts: { detailBudget?: number 
 }
 
 const CLOSE_AFTER_MISSES = 2;
+const WORKDAY_LIVENESS_PER_RUN = Number(process.env.WORKDAY_LIVENESS_PER_RUN || 8);
+const WORKDAY_BACKFILL_PER_RUN = Number(process.env.WORKDAY_BACKFILL_PER_RUN || 5);
 
 /** Closing never deletes anything: the job stays in the database as history (see the Closed tab on the Radar). */
 export function closeJob(id: number, at = Date.now(), reason = "Removed from the company's job board") {
@@ -143,11 +155,22 @@ export async function livenessSweep(opts: { limit?: number; staleMs?: number; ma
   const db = getDb();
   const limit = opts.limit ?? 40;
   const stale = Date.now() - (opts.staleMs ?? 20 * 60_000);
-  const rows = db.prepare(`SELECT j.id, j.ext_id, j.company_id FROM jobs j JOIN companies c ON c.id = j.company_id
+  const candidates = db.prepare(`SELECT j.id, j.ext_id, j.company_id, c.ats FROM jobs j JOIN companies c ON c.id = j.company_id
       WHERE j.closed_at IS NULL AND j.duplicate_of IS NULL AND j.last_seen_at < ? AND c.tier != 'disabled'
         AND (j.is_india = 1 OR j.rule_pass = 1 OR EXISTS (SELECT 1 FROM applications a WHERE a.job_id = j.id))
         AND c.ats IN ('workday','oraclehcm','amazon','microsoft')
-      ORDER BY j.last_seen_at ASC LIMIT ?`).all(stale, limit) as { id: number; ext_id: string; company_id: number }[];
+      ORDER BY COALESCE(j.liveness_at, 0) ASC, j.last_seen_at ASC LIMIT ?`).all(stale, limit * 5) as { id: number; ext_id: string; company_id: number; ats: string }[];
+  // Workday is one shared, throttled door: only a few of its jobs per run, all from ONE company, so the safety brake
+  // below still sees a whole batch from that board and can tell a real wave of closures from an outage.
+  let wdCompany: number | null = null;
+  let wdPicked = 0;
+  const rows = candidates.filter((r) => {
+    if (r.ats !== "workday") return true;
+    if (wdCompany == null) wdCompany = r.company_id;
+    if (r.company_id !== wdCompany || wdPicked >= WORKDAY_LIVENESS_PER_RUN) return false;
+    wdPicked++;
+    return true;
+  }).slice(0, limit);
   const companies = new Map<number, CompanyRow | undefined>();
   const closed: number[] = [];
   const gone: { id: number; company_id: number }[] = [];
@@ -161,8 +184,10 @@ export async function livenessSweep(opts: { limit?: number; staleMs?: number; ma
     const c = companies.get(r.company_id);
     const adapter = c && getAdapter(c.ats);
     if (!c || !adapter?.isOpen) continue;
+    if (c.ats === "workday" && doorCooldownLeft("workday") > 0) continue; // Workday is rate-limiting us: ask nothing
     let open: boolean | null = null;
     try { open = await adapter.isOpen(toRef(c), r.ext_id); } catch { open = null; }
+    db.prepare("UPDATE jobs SET liveness_at = ? WHERE id = ?").run(Date.now(), r.id);
     checked++;
     checkedBy.set(r.company_id, (checkedBy.get(r.company_id) || 0) + 1);
     if (open === false) { gone.push(r); perCompany.set(r.company_id, (perCompany.get(r.company_id) || 0) + 1); } // decided below, once the whole batch is known
@@ -246,7 +271,14 @@ export async function backfillDetails(limit = 15): Promise<number> {
         AND (j.detail_at IS NULL OR (j.detail_at < 0 AND -j.detail_at < ?)) AND c.ats IN (${ats}) AND COALESCE(j.posted_at, j.detected_at) >= ?
       ORDER BY (j.detail_at IS NULL) DESC, (COALESCE(LENGTH(j.description), 0) < 300) DESC, c.is_contact DESC, j.detected_at DESC LIMIT ?`).all(Date.now() - 12 * 3600_000, Date.now() - 45 * 86400_000, limit) as DetailRow[];
   let filled = 0;
-  for (const r of rows) if (await fillDetail(r, profile, alerts)) filled++;
+  let wd = 0;
+  for (const r of rows) {
+    if (r.ats === "workday") { // shared, throttled door: a few per run, none while Workday is cooling down
+      if (wd >= WORKDAY_BACKFILL_PER_RUN || doorCooldownLeft("workday") > 0) continue;
+      wd++;
+    }
+    if (await fillDetail(r, profile, alerts)) filled++;
+  }
   return filled;
 }
 
