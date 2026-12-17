@@ -8,7 +8,7 @@ import { getDb } from "@/lib/db";
 import { seedFromFile } from "@/lib/seed";
 import { backfillDetails, livenessSweep, onceEvery, refreshLocalAts, type CompanyRow } from "@/lib/radar";
 import { ADAPTERS } from "@/lib/adapters";
-import { doorCooldownLeft } from "@/lib/adapters/types";
+import { doorCooldownLeft, startRelayReplay } from "@/lib/adapters/types";
 import { sendMessage, telegramConfigured } from "@/lib/telegram";
 import { getSetting, setSetting } from "@/lib/settings";
 import { getResume } from "@/lib/resume";
@@ -33,13 +33,19 @@ async function step(name: string, fn: () => unknown) {
 }
 
 /** Checks every due board with a small pool: at most CONCURRENCY at once and PER_HOST per job-board host. */
-async function checkAllDue(deadline: number) {
+async function checkAllDue(deadline: number, relayBoards: Set<string> | null) {
   const db = getDb();
   // Every board is due on each run (the per-company 1–5 min cadence is shorter than the timer); boards with no
   // India roles keep their once-a-day schedule.
   const due = db.prepare(`SELECT * FROM companies WHERE tier != 'disabled' AND ats != 'unsupported' AND next_check_at <= ?
       ORDER BY is_contact DESC, next_check_at ASC`).all(Date.now() + 10 * 60_000) as CompanyRow[];
-  const queue = due.filter((c) => ADAPTERS[c.ats]);
+  let queue = due.filter((c) => ADAPTERS[c.ats]);
+  if (relayBoards) {
+    // Workday via your PC: process exactly the boards your PC fetched (they're fresh even if not "due" yet), nothing else.
+    queue = queue.filter((c) => c.ats !== "workday");
+    const wd = db.prepare("SELECT * FROM companies WHERE ats = 'workday' AND tier != 'disabled' ORDER BY is_contact DESC").all() as CompanyRow[];
+    queue.unshift(...wd.filter((c) => relayBoards.has(c.slug)));
+  }
   const running = new Set<Promise<void>>();
   while (queue.length && Date.now() < deadline) {
     // Workday answered 429: leave its boards for the next run instead of failing each one against the block.
@@ -49,7 +55,7 @@ async function checkAllDue(deadline: number) {
     if (running.size >= CONCURRENCY || i < 0) { await Promise.race(running); continue; }
     const [c] = queue.splice(i, 1);
     const p: Promise<void> = runCheck(c, { scoreNow: false }).catch(() => {})
-      .then(() => (c.ats === "workday" ? new Promise<void>((r) => setTimeout(r, 2500)) : undefined)) // be gentle with Workday
+      .then(() => (c.ats === "workday" && !relayBoards ? new Promise<void>((r) => setTimeout(r, 2500)) : undefined)) // be gentle with Workday (no wait when replaying your PC's answers)
       .finally(() => running.delete(p));
     running.add(p);
   }
@@ -85,8 +91,36 @@ export async function runOnce() {
     });
   }
 
+  // Workday refuses GitHub's servers: with WORKDAY_VIA_PC=1 this run uses the answers your PC fetched (npm run workday:relay)
+  // and never calls Workday itself.
+  let relayBoards: Set<string> | null = null;
+  if (process.env.WORKDAY_VIA_PC === "1") {
+    startRelayReplay({});
+    relayBoards = new Set();
+    await step("workday-relay", async () => {
+      const { fetchRelay, RELAY_MAX_AGE_MS } = await import("@/lib/relay");
+      const { syncOptionsFromEnv } = await import("@/lib/sync");
+      const r = fetchRelay(syncOptionsFromEnv());
+      if (r) setSetting("workday_pc_last_at", r.at);
+      if (r && r.at > getSetting<number>("workday_relay_used_at", 0) && started - r.at < RELAY_MAX_AGE_MS) {
+        startRelayReplay(r.entries);
+        relayBoards = new Set(r.boards);
+        setSetting("workday_relay_used_at", r.at);
+        summary(`workday: using your PC's answers from ${Math.round((started - r.at) / 60_000)} min ago (${r.boards.length} boards)`);
+      } else summary(r ? "workday: nothing new from your PC since the last run — skipped" : "workday: your PC hasn't sent anything yet — skipped");
+      // Workday boards only update while your PC is on: say so (quietly, twice a day at most) when it has gone silent.
+      const lastPc = r?.at ?? 0;
+      if (started - lastPc > 6 * HOUR && telegramConfigured() && onceEvery("workday_pc_quiet", 12 * HOUR)) {
+        await sendMessage(lastPc
+          ? `💤 <b>Workday boards paused</b>\nYour PC last sent them ${Math.round((started - lastPc) / HOUR)} h ago (Workday only answers your PC, not GitHub). They catch up as soon as your PC is on and signed in.`
+          : `💤 <b>Workday boards are waiting for your PC</b>\nWorkday refuses GitHub's servers. Set up the Workday relay on your PC once: docs/WORKDAY_RELAY.md`,
+        undefined, undefined, { silent: true }).catch(() => {});
+      }
+    });
+  }
+
   let boards = { due: 0, skipped: 0 };
-  await step("boards", async () => { boards = await checkAllDue(deadline); });
+  await step("boards", async () => { boards = await checkAllDue(deadline, relayBoards); });
   await step("liveness", async () => { const { closed } = await livenessSweep({ maxMs: Math.max(5_000, Math.min(60_000, deadline - Date.now())) }); if (closed.length) { await announceClosed(closed); stats.closed += closed.length; } });
   await step("alert-sweeper", alertSweeper);
   // Fit scores: a few batches per run (each batch is one Gemini call for up to 8 jobs).

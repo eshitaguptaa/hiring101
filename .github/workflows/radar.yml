@@ -23,6 +23,8 @@ jobs:
     timeout-minutes: 70
     env:
       QUIET_LOGS: "1"
+      # Workday refuses GitHub's servers: its boards are fetched by your PC (npm run workday:relay) and replayed here.
+      WORKDAY_VIA_PC: "1"
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
