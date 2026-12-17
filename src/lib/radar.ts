@@ -1,7 +1,7 @@
 import { getDb, parseJson } from "./db";
 import { DETAIL_ATS_LIST, getAdapter } from "./adapters";
 import type { CompanyRef, RawJob } from "./adapters/types";
-import { HttpError, doorCooldownLeft } from "./adapters/types";
+import { HttpError, workdayOpen } from "./adapters/types";
 import { computePriority, evaluateJob, quickPrefilter } from "./rules";
 import { getAlertSettings, getProfile, getSetting, setSetting, type Profile } from "./settings";
 import { normalizeTitle } from "./text";
@@ -151,7 +151,7 @@ export function closeJob(id: number, at = Date.now(), reason = "Removed from the
  * its absence. For those, ask the board about each tracked job directly. Returns the ids that turned out closed.
  * Only jobs that fell out of the window (not seen for `staleMs`) are asked, oldest first.
  */
-export async function livenessSweep(opts: { limit?: number; staleMs?: number; maxMs?: number } = {}): Promise<{ closed: number[]; checked: number }> {
+export async function livenessSweep(opts: { limit?: number; staleMs?: number; maxMs?: number; onlyAts?: string } = {}): Promise<{ closed: number[]; checked: number }> {
   const db = getDb();
   const limit = opts.limit ?? 40;
   const stale = Date.now() - (opts.staleMs ?? 20 * 60_000);
@@ -170,7 +170,7 @@ export async function livenessSweep(opts: { limit?: number; staleMs?: number; ma
     if (r.company_id !== wdCompany || wdPicked >= WORKDAY_LIVENESS_PER_RUN) return false;
     wdPicked++;
     return true;
-  }).slice(0, limit);
+  }).slice(0, limit).filter((r) => !opts.onlyAts || r.ats === opts.onlyAts);
   const companies = new Map<number, CompanyRow | undefined>();
   const closed: number[] = [];
   const gone: { id: number; company_id: number }[] = [];
@@ -184,7 +184,7 @@ export async function livenessSweep(opts: { limit?: number; staleMs?: number; ma
     const c = companies.get(r.company_id);
     const adapter = c && getAdapter(c.ats);
     if (!c || !adapter?.isOpen) continue;
-    if (c.ats === "workday" && doorCooldownLeft("workday") > 0) continue; // Workday is rate-limiting us: ask nothing
+    if (c.ats === "workday" && !workdayOpen()) continue; // Workday is rate-limiting us (or, on GitHub, your PC sent nothing): ask nothing
     let open: boolean | null = null;
     try { open = await adapter.isOpen(toRef(c), r.ext_id); } catch { open = null; }
     db.prepare("UPDATE jobs SET liveness_at = ? WHERE id = ?").run(Date.now(), r.id);
@@ -259,7 +259,7 @@ function insertJob(c: CompanyRow, j: RawJob, profile: Profile, baseline: boolean
  * or a details request that failed). Then re-checks eligibility and queues a fresh fit score, so a job is never
  * judged on an empty description and its Apply button gets the board's real link.
  */
-export async function backfillDetails(limit = 15): Promise<number> {
+export async function backfillDetails(limit = 15, opts: { onlyAts?: string } = {}): Promise<number> {
   const db = getDb();
   const profile = getProfile();
   const alerts = getAlertSettings();
@@ -273,8 +273,9 @@ export async function backfillDetails(limit = 15): Promise<number> {
   let filled = 0;
   let wd = 0;
   for (const r of rows) {
+    if (opts.onlyAts && r.ats !== opts.onlyAts) continue;
     if (r.ats === "workday") { // shared, throttled door: a few per run, none while Workday is cooling down
-      if (wd >= WORKDAY_BACKFILL_PER_RUN || doorCooldownLeft("workday") > 0) continue;
+      if (wd >= WORKDAY_BACKFILL_PER_RUN || !workdayOpen()) continue;
       wd++;
     }
     if (await fillDetail(r, profile, alerts)) filled++;
